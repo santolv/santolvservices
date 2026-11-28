@@ -325,6 +325,15 @@ async fn index(State(s): State<Frontend>, request: Request) -> Response {
     render(&s, &html, false, editor)
 }
 
+/// The WebSocket form of an HTTP origin, for CSP `connect-src` (`http:` sources do not cover `ws:`).
+fn websocket_origin(origin: &str) -> String {
+    match origin.split_once("://") {
+        Some(("https", rest)) => format!("wss://{rest}"),
+        Some((_, rest)) => format!("ws://{rest}"),
+        None => origin.to_owned(),
+    }
+}
+
 /// `editor`: an ArtCraft editor page, whose WebAssembly build is loaded from `/apps/` on this
 /// origin. Only those pages may run WebAssembly ('wasm-unsafe-eval') and same-origin scripts.
 fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
@@ -361,7 +370,12 @@ fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
                 },
                 if login { "'none'" } else { "'unsafe-inline'" },
                 s.api_origin,
-                if editor { " 'self'" } else { "" },
+                // Editors also open the collaboration WebSocket on the API origin (ws/wss scheme).
+                if editor {
+                    format!(" 'self' {}", websocket_origin(&s.api_origin))
+                } else {
+                    String::new()
+                },
                 if editor { " data:" } else { "" }
             ),
         ),
@@ -371,4 +385,19 @@ fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
             .insert(key, value.parse().expect("validated header"));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn websocket_origin_follows_the_api_scheme() {
+        assert_eq!(
+            super::websocket_origin("http://localhost:8443"),
+            "ws://localhost:8443"
+        );
+        assert_eq!(
+            super::websocket_origin("https://suite.example"),
+            "wss://suite.example"
+        );
+    }
 }

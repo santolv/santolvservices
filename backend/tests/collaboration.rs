@@ -20,6 +20,9 @@ use yrs::{
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// The suite's own origin in these tests (Host `localhost:8080`): pages, API and WebSocket.
+const SUITE: &str = "http://localhost:8080";
+
 struct Server {
     app: App,
     addr: SocketAddr,
@@ -42,7 +45,7 @@ impl Server {
             db,
             root: root.path().into(),
             origin: "http://localhost:8080".into(),
-            frontend_origin: santolvdrive::web::default_frontend_origin(),
+            public: Default::default(),
             secure: false,
             hashes: Arc::new(tokio::sync::Semaphore::new(2)),
             transfers: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -202,7 +205,7 @@ impl Server {
         let mut request = self.request(node);
         let origin = origin
             .map(str::to_owned)
-            .unwrap_or_else(santolvdrive::web::default_frontend_origin);
+            .unwrap_or_else(|| SUITE.to_owned());
         if !origin.is_empty() {
             request
                 .headers_mut()
@@ -393,12 +396,9 @@ async fn handshake_requires_suite_origin_cookie_session_and_drive_access(pool: P
         "no session"
     );
     let mut bearer = server.request(node);
-    bearer.headers_mut().insert(
-        "origin",
-        santolvdrive::web::default_frontend_origin()
-            .parse()
-            .unwrap(),
-    );
+    bearer
+        .headers_mut()
+        .insert("origin", SUITE.parse().unwrap());
     bearer.headers_mut().insert(
         "authorization",
         format!("Bearer {}", owner.token).parse().unwrap(),

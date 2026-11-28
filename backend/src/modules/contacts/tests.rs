@@ -85,7 +85,7 @@ fn app_state(db: PgPool, root: &tempfile::TempDir) -> App {
         db,
         root: root.path().into(),
         origin: "http://localhost:8443".into(),
-        frontend_origin: "http://localhost:5500".into(),
+        public: Default::default(),
         secure: false,
         hashes: Arc::new(Semaphore::new(2)),
         transfers: Arc::new(Semaphore::new(8)),

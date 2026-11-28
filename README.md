@@ -149,7 +149,7 @@ volver a una versión anterior requiere restaurar la copia completa.
 
 `backend/dist/` contiene los instaladores y `backend/servidor/` la instalación
 local de todos los servicios. El ejecutable lee el `server.json` de su propia
-carpeta. La web abre en [localhost:5500](http://localhost:5500/).
+carpeta. La suite (páginas y API) abre en [localhost:8443](http://localhost:8443/).
 Consulta la [guía para Windows y Linux](backend/README.md#instalación-local).
 
 ## Fotos conectado

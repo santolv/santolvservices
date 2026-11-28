@@ -1,4 +1,7 @@
-//! A separate, loopback-only static listener. The API router never serves HTML.
+//! The suite's pages and the ArtCraft editor builds, served by the same router (and origin) as
+//! the API. The security middleware has already validated `Host`, `Origin` and the proxy headers
+//! and attached the request's [`Site`](crate::web::Site); these handlers only add sessions,
+//! module access and per-page CSP.
 use axum::{
     Router,
     body::Body,
@@ -15,8 +18,6 @@ pub struct Frontend {
     account: Arc<str>,
     modules: Vec<(crate::core::manager::Service, Arc<str>)>,
     app: crate::App,
-    authority: String,
-    api_origin: String,
     /// The ArtCraft editors' web builds, `apps/<app>/` beside the installed executable.
     apps: Option<std::path::PathBuf>,
 }
@@ -29,30 +30,8 @@ const EDITORS: &[(&str, &str)] = &[
     ("pdfcraft", "pdf"),
 ];
 impl Frontend {
-    pub fn bundled(
-        origin: &str,
-        api_origin: &str,
-        app: crate::App,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let origin = url::Url::parse(origin)?;
-        if origin.scheme() != "http"
-            || origin.host_str() != Some("localhost")
-            || origin.port().is_none()
-            || origin.as_str().trim_end_matches('/') != origin.origin().ascii_serialization()
-        {
-            return Err(
-                "static frontend requires a canonical HTTP localhost origin with explicit port"
-                    .into(),
-            );
-        }
-        let mut api = url::Url::parse(api_origin)?;
-        if api.scheme() != "http"
-            || !matches!(api.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-        {
-            return Err("local cookie frontend requires an HTTP loopback API; public HTTPS needs its own deployment configuration".into());
-        }
-        api.set_host(Some("localhost"))?;
-        Ok(Self {
+    pub fn bundled(app: crate::App) -> Self {
+        Self {
             html: Self::with_shell(include_str!("../../../frontend/home/index.html")),
             account: Self::with_shell(include_str!("../../../frontend/account/index.html")),
             modules: crate::modules::REGISTERED
@@ -60,16 +39,10 @@ impl Frontend {
                 .map(|service| (*service, Self::with_shell(service.html)))
                 .collect(),
             app,
-            authority: origin
-                .as_str()
-                .trim_start_matches("http://")
-                .trim_end_matches('/')
-                .into(),
-            api_origin: api.origin().ascii_serialization(),
             apps: std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(|dir| dir.join("apps"))),
-        })
+        }
     }
     fn with_shell(html: &str) -> Arc<str> {
         let sidebar = include_str!("../../../frontend/shared/sidebar-button.html").trim();
@@ -176,13 +149,9 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-/// Exactly one Host header, naming this listener.
-fn trusted_host(s: &Frontend, headers: &axum::http::HeaderMap) -> bool {
-    headers.get_all("host").iter().count() == 1
-        && headers
-            .get("host")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case(&s.authority))
+/// The origin the middleware established for this request (always present behind it).
+fn site(parts: &axum::http::request::Parts) -> Option<crate::web::Site> {
+    parts.extensions.get::<crate::web::Site>().cloned()
 }
 
 /// The content type of an editor build file, or `None` for a kind it never serves.
@@ -209,7 +178,7 @@ async fn asset(
     request: Request,
 ) -> Response {
     let (mut parts, _) = request.into_parts();
-    if !trusted_host(&s, &parts.headers) {
+    if site(&parts).is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some((_, service)) = EDITORS.iter().find(|(id, _)| *id == app) else {
@@ -265,9 +234,9 @@ async fn asset(
 
 async fn index(State(s): State<Frontend>, request: Request) -> Response {
     let (mut parts, _) = request.into_parts();
-    if !trusted_host(&s, &parts.headers) {
+    let Some(site) = site(&parts) else {
         return StatusCode::FORBIDDEN.into_response();
-    }
+    };
     let module = s.modules.iter().find(|(service, _)| {
         parts.uri.path() == service.page
             || parts
@@ -285,7 +254,7 @@ async fn index(State(s): State<Frontend>, request: Request) -> Response {
                 no_store(Redirect::to("/").into_response())
             } else {
                 render(
-                    &s,
+                    &site,
                     include_str!("../../../frontend/home/login.html"),
                     true,
                     false,
@@ -322,29 +291,13 @@ async fn index(State(s): State<Frontend>, request: Request) -> Response {
         .collect::<Vec<_>>()
         .join("\n");
     let editor = module.is_some_and(|(service, _)| EDITORS.iter().any(|(_, id)| *id == service.id));
-    render(&s, &html, false, editor)
-}
-
-/// The WebSocket form of an HTTP origin, for CSP `connect-src` (`http:` sources do not cover `ws:`).
-fn websocket_origin(origin: &str) -> String {
-    match origin.split_once("://") {
-        Some(("https", rest)) => format!("wss://{rest}"),
-        Some((_, rest)) => format!("ws://{rest}"),
-        None => origin.to_owned(),
-    }
+    render(&site, &html, false, editor)
 }
 
 /// `editor`: an ArtCraft editor page, whose WebAssembly build is loaded from `/apps/` on this
 /// origin. Only those pages may run WebAssembly ('wasm-unsafe-eval') and same-origin scripts.
-fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
+fn render(site: &crate::web::Site, html: &str, login: bool, editor: bool) -> Response {
     let nonce = crate::auth::token();
-    let html = html.replace(
-        "const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';",
-        &format!(
-            "const API_ORIGIN=location.protocol==='https:'?location.origin:{};",
-            serde_json::to_string(&s.api_origin).expect("origin serialization")
-        ),
-    );
     let html = html.replace("<script>", &format!("<script nonce=\"{nonce}\">"));
     let html = html.replace("<style>", &format!("<style nonce=\"{nonce}\">"));
     let mut response = Response::new(Body::from(html));
@@ -369,10 +322,12 @@ fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
                     ""
                 },
                 if login { "'none'" } else { "'unsafe-inline'" },
-                s.api_origin,
-                // Editors also open the collaboration WebSocket on the API origin (ws/wss scheme).
+                // Pages call the API with relative URLs on their own origin; editors also open
+                // the collaboration WebSocket there (ws/wss, which some browsers do not match
+                // with 'self').
+                "'self'",
                 if editor {
-                    format!(" 'self' {}", websocket_origin(&s.api_origin))
+                    format!(" {}", site.websocket_origin())
                 } else {
                     String::new()
                 },
@@ -385,19 +340,4 @@ fn render(s: &Frontend, html: &str, login: bool, editor: bool) -> Response {
             .insert(key, value.parse().expect("validated header"));
     }
     response
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn websocket_origin_follows_the_api_scheme() {
-        assert_eq!(
-            super::websocket_origin("http://localhost:8443"),
-            "ws://localhost:8443"
-        );
-        assert_eq!(
-            super::websocket_origin("https://suite.example"),
-            "wss://suite.example"
-        );
-    }
 }

@@ -48,7 +48,7 @@ vm.runInContext(client,context);
 (async()=>{
  vm.runInContext("csrf='session-csrf'",context);
  await vm.runInContext("persistPhoto(photos[0],'favorite',true)",context);
- assert.equal(requests[0].url,'http://localhost:8443/api/v1/photos/photo/favorite');
+ assert.equal(requests[0].url,'/api/v1/photos/photo/favorite');
  assert.equal(requests[0].options.credentials,'include');
  assert.equal(requests[0].options.headers.get('x-csrf-token'),'session-csrf');
  assert.equal(requests[0].options.headers.get('if-match'),'"4"');

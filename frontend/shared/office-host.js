@@ -5,7 +5,7 @@
 // with Drive's revision check, so a save never overwrites a newer version saved elsewhere.
 (() => {
   'use strict';
-  const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+  const API_ORIGIN='';
   const config = window.SantolvOffice;
   const canvas = document.getElementById(config.canvas);
   const status = document.getElementById('office-status');

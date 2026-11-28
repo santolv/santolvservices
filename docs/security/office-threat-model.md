@@ -15,7 +15,8 @@ colaborativo (fase 2). Se revisará en cada fase.
 | Límite | Lado de confianza | Lado no confiable |
 |---|---|---|
 | Navegador ↔ API (8443) | Backend Rust: identidad, permisos, revisiones | Todo lo que envía el cliente, incluido el editor WebAssembly |
-| Navegador ↔ interfaz (5500) | Core: páginas y paquetes servidos | Peticiones, cabecera Host, rutas solicitadas |
+| Navegador ↔ servidor único (8443: páginas, paquetes, API, WebSocket) | Core: Host, Origin, sesión, CSRF, CSP | Peticiones, cabecera Host, rutas solicitadas |
+| Cloudflare Tunnel ↔ servidor (opcional) | Solo los nombres de `public_hosts`/`quick_tunnels`, HTTPS en el borde | Cabeceras reenviadas: solo se leen `X-Forwarded-Proto` y `Cf-Connecting-Ip` en esos nombres |
 | Archivo importado ↔ editor | — | Todo archivo es potencialmente malicioso |
 | Código de terceros (ArtCraft) | Releases fijadas por commit | Su contenido se audita, no se presupone seguro |
 | Pangolin ↔ backend | Autorización interna del backend | Pangolin no sustituye la autorización interna |

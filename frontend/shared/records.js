@@ -1,6 +1,6 @@
 // Shared transport and session only. Each application owns its controller and form.
 (() => {
-  const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+  const API_ORIGIN='';
   const errors={invalid_title:'Introduce un título de 1 a 200 caracteres.',invalid_content:'El contenido admite hasta 50 000 caracteres.',invalid_search:'La búsqueda admite hasta 200 caracteres.',invalid_due_at:'Introduce una fecha válida.',not_found:'El registro ya no está disponible.',service_disabled:'El servicio está desactivado.',service_forbidden:'No tienes permiso para acceder a este servicio.'};
   window.SantolvRecords={create(){
     let me;

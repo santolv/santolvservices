@@ -22,7 +22,7 @@ async fn metadata_baseline(pool: PgPool) {
         db: pool.clone(),
         root: root.path().into(),
         origin: "http://localhost".into(),
-        frontend_origin: santolvdrive::web::default_frontend_origin(),
+        public: Default::default(),
         secure: false,
         hashes: Arc::new(Semaphore::new(2)),
         transfers: Arc::new(Semaphore::new(8)),

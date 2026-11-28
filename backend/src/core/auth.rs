@@ -155,46 +155,119 @@ impl FromRequestParts<App> for User {
         Ok(Self { id: i.id })
     }
 }
-pub async fn security(State(s): State<App>, req: axum::extract::Request, next: Next) -> Response {
+/// The origin this request was made to, or why it is refused. Local requests name this server
+/// (`localhost`, `127.0.0.1` or `[::1]` on its port) and must not carry proxy headers. Requests
+/// through Cloudflare Tunnel name a configured public host and must carry exactly the headers
+/// `cloudflared` adds: HTTPS at the edge (`X-Forwarded-Proto`) and the visitor's address
+/// (`Cf-Connecting-Ip`, used for rate limits instead of the tunnel's loopback address).
+fn site(
+    s: &App,
+    headers: &HeaderMap,
+) -> std::result::Result<(crate::web::Site, Option<std::net::IpAddr>), &'static str> {
+    let mut hosts = headers.get_all("host").iter();
+    let (Some(host), None) = (hosts.next(), hosts.next()) else {
+        return Err("host_not_allowed");
+    };
+    let host = host
+        .to_str()
+        .map_err(|_| "host_not_allowed")?
+        .to_ascii_lowercase();
+    let single = |name: &str| {
+        let mut values = headers.get_all(name).iter();
+        match (values.next(), values.next()) {
+            (Some(value), None) => value.to_str().ok(),
+            _ => None,
+        }
+    };
+    if valid_host(s, &host) {
+        // The local deployment has no proxy: forwarded metadata must not change its trust boundary.
+        if PROXY_HEADERS.iter().any(|h| headers.contains_key(*h)) {
+            return Err("proxy_not_configured");
+        }
+        let scheme = if s.secure { "https" } else { "http" };
+        return Ok((
+            crate::web::Site {
+                origin: format!("{scheme}://{host}"),
+                public: false,
+            },
+            None,
+        ));
+    }
+    if !s.public.allows(&host) {
+        return Err("host_not_allowed");
+    }
+    // cloudflared never sends these; their presence means another proxy is in the path.
+    if ["forwarded", "x-forwarded-host", "x-real-ip"]
+        .iter()
+        .any(|h| headers.contains_key(*h))
+    {
+        return Err("proxy_not_configured");
+    }
+    if single("x-forwarded-proto") != Some("https") {
+        return Err("https_required");
+    }
+    let client = single("cf-connecting-ip")
+        .and_then(|ip| ip.trim().parse::<std::net::IpAddr>().ok())
+        .ok_or("proxy_not_configured")?;
+    Ok((
+        crate::web::Site {
+            origin: format!("https://{host}"),
+            public: true,
+        },
+        Some(client),
+    ))
+}
+
+const PROXY_HEADERS: [&str; 7] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "cf-connecting-ip",
+    "cf-visitor",
+];
+
+pub async fn security(
+    State(s): State<App>,
+    mut req: axum::extract::Request,
+    next: Next,
+) -> Response {
     let _permit = match s.requests.clone().try_acquire_owned() {
         Ok(p) => p,
         Err(_) => return Error(StatusCode::TOO_MANY_REQUESTS, "request_capacity").into_response(),
     };
-    if req.headers().get_all("host").iter().count() != 1
-        || !req
-            .headers()
-            .get("host")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|host| valid_host(&s, host))
-    {
-        return Error(StatusCode::FORBIDDEN, "host_not_allowed").into_response();
-    }
-    // The local deployment has no trusted proxy. Forwarded metadata must not change its trust boundary.
-    if [
-        "forwarded",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-proto",
-        "x-real-ip",
-    ]
-    .iter()
-    .any(|h| req.headers().contains_key(*h))
-    {
-        return Error(StatusCode::FORBIDDEN, "proxy_not_configured").into_response();
-    }
-    // Opaque origins cannot identify a trusted frontend.
-    let local_file = req.headers().get("origin").is_some_and(|v| v == "null");
-    if local_file {
+    let (site, client) = match site(&s, req.headers()) {
+        Ok(found) => found,
+        Err(code) => return Error(StatusCode::FORBIDDEN, code).into_response(),
+    };
+    // Opaque origins cannot identify a trusted page.
+    if req.headers().get("origin").is_some_and(|v| v == "null") {
         return Error(StatusCode::FORBIDDEN, "opaque_origin_disabled").into_response();
     }
+    // Pages, API and WebSocket share one origin: a browser request must come from it.
     if let Some(origin) = req.headers().get("origin")
-        && !local_file
-        && origin.to_str().ok() != Some(&s.origin)
-        && origin.to_str().ok() != Some(&s.frontend_origin)
+        && !origin
+            .to_str()
+            .is_ok_and(|origin| origin.eq_ignore_ascii_case(&site.origin))
     {
         return Error(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
     }
-    if !local_file
+    // A link from another site may open a page (top-level GET navigation, which carries no
+    // SameSite=Strict cookie); every other cross-site request is refused.
+    let navigation = matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) && req
+        .headers()
+        .get("sec-fetch-mode")
+        .is_some_and(|v| v == "navigate")
+        && req
+            .headers()
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "document")
+        && !req.uri().path().starts_with("/api/");
+    if !navigation
         && req
             .headers()
             .get("sec-fetch-site")
@@ -202,6 +275,12 @@ pub async fn security(State(s): State<App>, req: axum::extract::Request, next: N
     {
         return Error(StatusCode::FORBIDDEN, "cross_site_denied").into_response();
     }
+    if let Some(ip) = client {
+        req.extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::new(ip, 0)));
+    }
+    let public = site.public;
+    req.extensions_mut().insert(site);
     let timeout = if req.uri().path().starts_with("/api/v1/uploads/") {
         150
     } else {
@@ -238,7 +317,7 @@ pub async fn security(State(s): State<App>, req: axum::extract::Request, next: N
                 .parse()
                 .unwrap(),
         );
-    if s.secure {
+    if s.secure || public {
         response.headers_mut().insert(
             "strict-transport-security",
             "max-age=31536000".parse().unwrap(),
@@ -246,7 +325,7 @@ pub async fn security(State(s): State<App>, req: axum::extract::Request, next: N
     }
     response
 }
-fn valid_host(s: &App, host: &str) -> bool {
+pub(crate) fn valid_host(s: &App, host: &str) -> bool {
     let Ok(origin) = url::Url::parse(&s.origin) else {
         return false;
     };
@@ -292,6 +371,7 @@ pub struct Login {
 pub async fn login(
     State(s): State<App>,
     ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    axum::Extension(site): axum::Extension<crate::web::Site>,
     headers: HeaderMap,
     Json(c): Json<Login>,
 ) -> Result<Response> {
@@ -392,13 +472,14 @@ pub async fn login(
     } else {
         body["csrf_token"] = json!(csrf);
     }
+    let secure = s.secure || site.public;
     let mut r = Json(body).into_response();
     if !token_mode {
         r.headers_mut().insert(
             "set-cookie",
             format!(
                 "drive_session={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={expires}{}",
-                if s.secure { "; Secure" } else { "" }
+                if secure { "; Secure" } else { "" }
             )
             .parse()
             .unwrap(),
@@ -408,7 +489,7 @@ pub async fn login(
             "set-cookie",
             format!(
                 "drive_session=; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age=0{}",
-                if s.secure { "; Secure" } else { "" }
+                if secure { "; Secure" } else { "" }
             )
             .parse()
             .unwrap(),
@@ -416,7 +497,12 @@ pub async fn login(
     }
     Ok(r)
 }
-pub async fn logout(State(s): State<App>, u: Principal) -> Result<Response> {
+pub async fn logout(
+    State(s): State<App>,
+    axum::Extension(site): axum::Extension<crate::web::Site>,
+    u: Principal,
+) -> Result<Response> {
+    let secure = s.secure || site.public;
     sqlx::query("DELETE FROM sessions WHERE token_hash=$1")
         .bind(u.session)
         .execute(&s.db)
@@ -426,7 +512,7 @@ pub async fn logout(State(s): State<App>, u: Principal) -> Result<Response> {
         "set-cookie",
         format!(
             "drive_session=; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age=0{}",
-            if s.secure { "; Secure" } else { "" }
+            if secure { "; Secure" } else { "" }
         )
         .parse()
         .unwrap(),
@@ -435,7 +521,7 @@ pub async fn logout(State(s): State<App>, u: Principal) -> Result<Response> {
         "set-cookie",
         format!(
             "drive_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
-            if s.secure { "; Secure" } else { "" }
+            if secure { "; Secure" } else { "" }
         )
         .parse()
         .unwrap(),

@@ -4,7 +4,7 @@
   const key = 'santolv.theme';
   const sessionKey = 'santolv.session-ended';
   const topbarKey = 'santolv.topbar-hidden';
-  const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+  const API_ORIGIN='';
   let account, sessionTimer;
   function returnHome() {
     document.body.hidden = true;

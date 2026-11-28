@@ -83,6 +83,8 @@ impl Frontend {
             "<!-- SANTOLV_OFFICE_HOST -->",
             concat!(
                 "<script>",
+                include_str!("../../../frontend/shared/office-collab.js"),
+                "</script><script>",
                 include_str!("../../../frontend/shared/office-host.js"),
                 "</script>"
             ),

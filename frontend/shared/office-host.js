@@ -12,7 +12,16 @@
   const params = new URLSearchParams(location.search);
   const CHUNK = 1024 * 1024;
   const MAX_BYTES = 512 * 1024 * 1024;
-  let me, file = null, dirty = false, saving = Promise.resolve();
+  let me, file = null, dirty = false, saving = Promise.resolve(), collab = null;
+  const COLLAB_STATUS = {
+    connecting: ['Conectando…', 'pending'],
+    saving: ['Guardando…', 'pending'],
+    saved: ['Guardado', 'saved'],
+    offline: ['Sin conexión: los cambios se enviarán al reconectar', 'error'],
+    readonly: ['Solo lectura', 'saved'],
+    stopped: ['', 'info'],
+    error: ['Ya no tienes acceso a este documento.', 'error']
+  };
 
   function show(text, state = 'info') {
     status.textContent = text;
@@ -92,10 +101,21 @@
   async function save({name, bytes, saveAs}) {
     const data = new Uint8Array(bytes);
     const replace = file && !saveAs && name === file.name;
-    show(replace ? 'Guardando…' : 'Guardando «' + name + '» en Drive…', 'pending');
+    // While collaborating, the file is written automatically and the status shows the shared
+    // document's state; only failures are shown.
+    const quiet = collab && replace;
+    if (!quiet) show(replace ? 'Guardando…' : 'Guardando «' + name + '» en Drive…', 'pending');
     try {
       if (replace) {
-        await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
+        try {
+          await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
+        } catch (error) {
+          // Another collaborator's autosave wrote a newer revision of the same shared document:
+          // this one holds at least the same accepted changes, so it is written over it.
+          if (!collab || !['revision_changed', 'revision_conflict'].includes(error.code)) throw error;
+          file = await api('/nodes/' + encodeURIComponent(file.id));
+          await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
+        }
         file = await api('/nodes/' + encodeURIComponent(file.id));
       } else {
         const spaceId = file?.space_id || await personalSpace();
@@ -106,7 +126,7 @@
         }
       }
       document.title = (file?.name || name) + ' · Santolv';
-      show('Guardado en Drive', 'saved');
+      if (!quiet) show('Guardado en Drive', 'saved');
     } catch (error) {
       show(error.message, 'error');
     }
@@ -128,13 +148,30 @@
       if (bytes) { send('open', {name: file.name, bytes}); bytes = null; }
       show('');
     });
+    // Real-time collaboration on the opened Drive file (the editor starts it once the file is
+    // open: `<app>:collab-opened`).
+    if (file && window.SantolvCollab) {
+      canvas.addEventListener(config.app + ':collab-opened', () => {
+        collab = collabClient;
+      }, {once: true});
+      const collabClient = window.SantolvCollab.connect({
+        app: config.app,
+        canvas,
+        node: file.id,
+        status: state => { const [text, kind] = COLLAB_STATUS[state] || ['', 'info']; show(text, kind); },
+        onSave: () => send('collab-save', {})
+      });
+    }
     canvas.addEventListener(config.app + ':save', event => { saving = saving.then(() => save(event.detail || {})); });
     canvas.addEventListener(config.app + ':dirty', event => {
       dirty = Boolean(event.detail?.dirty);
-      if (dirty) show('Cambios sin guardar', 'dirty');
+      if (dirty && !collab) show('Cambios sin guardar', 'dirty');
     });
     canvas.addEventListener(config.app + ':failed', event => show('El editor no pudo iniciarse: ' + (event.detail?.error || 'error desconocido'), 'error'));
-    addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
+    // Collaborating, what the server stored is safe; only edits it has not confirmed would be lost.
+    addEventListener('beforeunload', event => {
+      if (collab ? collab.pending() : dirty) { event.preventDefault(); event.returnValue = ''; }
+    });
     show('Cargando el editor…', 'pending');
     const module = await import(config.module);
     await module.default({module_or_path: config.wasm});

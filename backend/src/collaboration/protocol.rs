@@ -7,19 +7,23 @@
 //! | `0x02` Update | client → server | operation id (16 bytes, UUID), then a Yrs update (v1) |
 //! | `0x03` Awareness | client → server | UTF-8 JSON object (cursor, selection…), at most 2 KiB |
 //! | `0x04` Ping | client → server | empty |
+//! | `0x05` Sync | client → server | the client's Yrs state vector (v1): it gets what it lacks again |
+//! | `0x06` Seed | client → server | operation id (16), then the document's initial state (v1), applied only while the server's document is empty |
 //! | `0x81` Welcome | server → client | role (u8), connection id (16), then the update the client lacks |
 //! | `0x82` Updates | server → client | count (u16, big endian), that many operation ids (16 each), then one Yrs update (v1) merging them |
 //! | `0x83` Ack | server → client | operation id (16), then the persisted sequence (i64, big endian) |
 //! | `0x84` Awareness | server → client | UTF-8 JSON stamped by the server with the sender's identity |
 //! | `0x85` Pong | server → client | empty |
 //! | `0x86` Error | server → client | ASCII error code |
+//! | `0x87` Diff | server → client | the update a `Sync` asked for |
 
 use uuid::Uuid;
 
 /// The only protocol version this server speaks.
 pub const VERSION: u8 = 1;
-/// Largest frame accepted from a client (also the WebSocket message limit).
-pub const MAX_FRAME: usize = 256 * 1024;
+/// Largest frame accepted from a client (also the WebSocket message limit): one update may carry
+/// an inserted picture, and a seed every picture of the document.
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Largest awareness (presence) state a client may publish.
 pub const MAX_AWARENESS: usize = 2 * 1024;
 /// Largest state vector a client may send: one entry per client id that ever edited.
@@ -35,10 +39,25 @@ pub enum Role {
 
 #[derive(Debug, PartialEq)]
 pub enum ClientFrame {
-    Hello { state_vector: Vec<u8> },
-    Update { op: Uuid, update: Vec<u8> },
+    Hello {
+        state_vector: Vec<u8>,
+    },
+    Update {
+        op: Uuid,
+        update: Vec<u8>,
+    },
     Awareness(serde_json::Map<String, serde_json::Value>),
     Ping,
+    /// Ask again for what the client lacks (after a gap was detected, or periodically re-checked
+    /// by the client after reconnecting).
+    Sync {
+        state_vector: Vec<u8>,
+    },
+    /// The document's initial state, built by the first client from the Drive file.
+    Seed {
+        op: Uuid,
+        update: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +132,27 @@ pub fn decode(frame: &[u8]) -> Result<ClientFrame, ProtocolError> {
                 _ => Err(ProtocolError::InvalidAwareness),
             }
         }
+        0x05 => {
+            if body.len() > MAX_STATE_VECTOR {
+                return Err(ProtocolError::TooLarge);
+            }
+            Ok(ClientFrame::Sync {
+                state_vector: body.to_vec(),
+            })
+        }
+        0x06 => {
+            let (op, update) = op_id(body)?;
+            if op.is_nil() {
+                return Err(ProtocolError::Truncated);
+            }
+            if update.is_empty() {
+                return Err(ProtocolError::EmptyUpdate);
+            }
+            Ok(ClientFrame::Seed {
+                op,
+                update: update.to_vec(),
+            })
+        }
         0x04 if body.is_empty() => Ok(ClientFrame::Ping),
         0x04 => Err(ProtocolError::Truncated),
         _ => Err(ProtocolError::UnknownTag),
@@ -152,6 +192,13 @@ pub fn ack(op: Uuid, seq: i64) -> Vec<u8> {
 pub fn awareness(state: &serde_json::Value) -> Vec<u8> {
     let mut frame = vec![0x84];
     frame.extend_from_slice(state.to_string().as_bytes());
+    frame
+}
+
+pub fn diff(update: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(1 + update.len());
+    frame.push(0x87);
+    frame.extend_from_slice(update);
     frame
 }
 
@@ -228,6 +275,23 @@ mod tests {
             Ok(ClientFrame::Awareness(_))
         ));
         assert_eq!(decode(&[0x04]), Ok(ClientFrame::Ping));
+        assert_eq!(
+            decode(&[0x05, 0]),
+            Ok(ClientFrame::Sync {
+                state_vector: vec![0]
+            })
+        );
+        let mut seed = vec![0x06];
+        seed.extend_from_slice(op.as_bytes());
+        seed.push(7);
+        assert_eq!(
+            decode(&seed),
+            Ok(ClientFrame::Seed {
+                op,
+                update: vec![7]
+            })
+        );
+        assert_eq!(diff(&[1])[0], 0x87);
         assert_eq!(&ack(op, 7)[17..], &7i64.to_be_bytes());
         let batch = updates(&[op, op], &[9]);
         assert_eq!(

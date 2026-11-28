@@ -24,9 +24,9 @@ use uuid::Uuid;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update, updates::decoder::Decode};
 
 /// Largest document a room keeps (snapshot plus log), in bytes.
-pub const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
+pub const MAX_DOCUMENT: usize = 64 * 1024 * 1024;
 /// Encoded bytes all open rooms of this process may hold together.
-pub const MAX_TOTAL: usize = 512 * 1024 * 1024;
+pub const MAX_TOTAL: usize = 1024 * 1024 * 1024;
 /// Compact the log into a snapshot after this many updates or bytes.
 const COMPACT_UPDATES: u32 = 500;
 const COMPACT_BYTES: usize = 4 * 1024 * 1024;
@@ -37,8 +37,9 @@ pub const MAX_MEMBERS: usize = 500;
 pub const BROADCAST_CAPACITY: usize = 1024;
 /// Updates waiting to be stored per room; a full queue answers `busy` (the client retries).
 const QUEUE: usize = 1024;
-/// Updates stored per statement (each at most `protocol::MAX_FRAME`).
+/// Updates taken per writer round; they are stored in statements of at most `BATCH_BYTES`.
 const BATCH: usize = 64;
+const BATCH_BYTES: usize = protocol::MAX_FRAME;
 
 /// An update integrated in memory and waiting for its batch to be committed.
 struct Job {
@@ -154,12 +155,16 @@ impl Room {
 
     /// Integrate an authorized update and wait until it is stored. Returns its sequence and
     /// whether it was a retry of an operation already stored (then it is not broadcast again).
+    /// A `seed` (the document's initial state, built from the Drive file by the first client) is
+    /// applied only while the document is still empty, so two clients opening a new document at
+    /// once never both insert its content: the second gets `already_seeded` and syncs instead.
     pub async fn apply(
         &self,
         user: Uuid,
         connection: Uuid,
         op: Uuid,
         payload: &[u8],
+        seed: bool,
     ) -> Result<(i64, bool)> {
         if self.poisoned.load(Ordering::Acquire) {
             return Err(reset());
@@ -167,6 +172,9 @@ impl Room {
         let update = Update::decode_v1(payload).map_err(|_| Error::bad("invalid_update"))?;
         let stored = {
             let mut state = self.state.lock().await;
+            if seed && !state.doc.transact().state_vector().is_empty() {
+                return Err(Error(StatusCode::CONFLICT, "already_seeded"));
+            }
             if state.size + payload.len() > MAX_DOCUMENT {
                 return Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "document_too_large"));
             }
@@ -262,6 +270,37 @@ impl Room {
 /// reusing someone else's id, or a retry already folded into a snapshot) is stored again under a
 /// new server-chosen id, so memory, the log and what members receive never diverge.
 async fn store(app: &App, node: Uuid, jobs: &mut [Job]) -> Result<Vec<persistence::Appended>> {
+    let mut stored = Vec::with_capacity(jobs.len());
+    for range in byte_chunks(jobs.iter().map(|job| job.payload.len())) {
+        stored.extend(store_chunk(app, node, &mut jobs[range]).await?);
+    }
+    Ok(stored)
+}
+
+/// Consecutive ranges whose payloads add up to at most `BATCH_BYTES` (one larger payload gets a
+/// range of its own), so one statement never carries more than a frame's worth of data.
+fn byte_chunks(sizes: impl Iterator<Item = usize>) -> Vec<std::ops::Range<usize>> {
+    let mut chunks = Vec::new();
+    let (mut start, mut bytes, mut end) = (0, 0, 0);
+    for (i, size) in sizes.enumerate() {
+        if i > start && bytes + size > BATCH_BYTES {
+            chunks.push(start..i);
+            (start, bytes) = (i, 0);
+        }
+        bytes += size;
+        end = i + 1;
+    }
+    if end > start {
+        chunks.push(start..end);
+    }
+    chunks
+}
+
+async fn store_chunk(
+    app: &App,
+    node: Uuid,
+    jobs: &mut [Job],
+) -> Result<Vec<persistence::Appended>> {
     let pending = |index: &[usize], jobs: &[Job]| -> Vec<(Uuid, Uuid, usize)> {
         index
             .iter()

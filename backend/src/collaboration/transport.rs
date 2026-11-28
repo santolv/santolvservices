@@ -61,12 +61,16 @@ impl Bucket {
         }
     }
     fn take(&mut self) -> bool {
+        self.take_n(1.0)
+    }
+    /// Take `n` tokens at once (a byte budget); a request larger than the burst never fits.
+    fn take_n(&mut self, n: f64) -> bool {
         let now = Instant::now();
         self.tokens =
             (self.tokens + now.duration_since(self.last).as_secs_f64() * self.rate).min(self.burst);
         self.last = now;
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
+        if self.tokens >= n {
+            self.tokens -= n;
             true
         } else {
             false
@@ -214,6 +218,9 @@ async fn session(
     let mut updates = Bucket::new(100.0, 300.0);
     let mut presence = Bucket::new(20.0, 40.0);
     let mut pings = Bucket::new(2.0, 10.0);
+    // Bytes of updates and seeds: 4 MiB/s, bursts up to a document's worth of pictures.
+    let mut volume = Bucket::new(4.0 * 1024.0 * 1024.0, 64.0 * 1024.0 * 1024.0);
+    let mut syncs = Bucket::new(1.0, 10.0);
     let mut errors = 0u32;
     let mut last_seen = Instant::now();
     let mut recheck = tokio::time::interval(RECHECK);
@@ -247,17 +254,36 @@ async fn session(
                         errors += 1;
                         send(protocol::error("unexpected_hello"));
                     }
-                    Ok(ClientFrame::Update { op, update }) => {
+                    Ok(ClientFrame::Sync { state_vector }) => {
+                        if !syncs.take() {
+                            send(protocol::error("rate_limited"));
+                            continue;
+                        }
+                        match room.diff(&state_vector).await {
+                            Ok(diff) => {
+                                send(protocol::diff(&diff));
+                            }
+                            Err(error) => {
+                                errors += 1;
+                                send(protocol::error(error.1));
+                                if errors >= MAX_PROTOCOL_ERRORS {
+                                    break "protocol_errors";
+                                }
+                            }
+                        }
+                    }
+                    Ok(ClientFrame::Update { op, update } | ClientFrame::Seed { op, update }) => {
+                        let seed = bytes.first() == Some(&0x06);
                         if peer.role < Role::Editor {
                             send(protocol::error("read_only"));
                             continue;
                         }
-                        if !updates.take() {
+                        if !updates.take() || !volume.take_n(update.len() as f64) {
                             send(protocol::error("rate_limited"));
                             continue;
                         }
                         // The room broadcasts the update once its batch is stored.
-                        match room.apply(peer.user, connection, op, &update).await {
+                        match room.apply(peer.user, connection, op, &update, seed).await {
                             Ok((seq, _duplicate)) => {
                                 send(protocol::ack(op, seq));
                             }

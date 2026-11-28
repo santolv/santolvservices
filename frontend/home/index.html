@@ -42,7 +42,7 @@ main{max-width:1198.4px;margin:0 auto;padding:48px 40px 72px}.welcome{margin-bot
 </section>
 </main><script>
 'use strict';
-const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+const API_ORIGIN='';
 const $=id=>document.getElementById(id);let csrf='',enterRevision=0;
 async function api(path,method='GET',body){const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(csrf&&method!=='GET')headers['X-CSRF-Token']=csrf;const r=await fetch(API_ORIGIN+'/api/v1'+path,{method,headers,credentials:'include',body:body===undefined?undefined:JSON.stringify(body)});const data=r.status===204?null:await r.json();if(r.status===401)signedOut();if(!r.ok)throw new Error(data?.error?.code||'No se pudo completar la operación.');return data}
 function signedOut(){enterRevision++;csrf='';$('recent').hidden=true;$('recent-list').replaceChildren();document.body.hidden=true;location.replace('/')}

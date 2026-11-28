@@ -19,7 +19,8 @@ pub struct App {
     pub journal: PgPool,
     pub root: PathBuf,
     pub origin: String,
-    pub frontend_origin: String,
+    /// Names reaching this server through Cloudflare Tunnel (none by default).
+    pub public: web::PublicHosts,
     pub secure: bool,
     pub hashes: Arc<Semaphore>,
     pub transfers: Arc<Semaphore>,
@@ -101,7 +102,7 @@ impl App {
             db,
             root,
             origin,
-            frontend_origin: web::default_frontend_origin(),
+            public: web::PublicHosts::default(),
             secure,
             hashes: Arc::new(Semaphore::new(2)),
             transfers: Arc::new(Semaphore::new(8)),
@@ -114,51 +115,11 @@ impl App {
         Ok(app)
     }
 }
+/// The single HTTP surface of the suite: pages, editor builds, the API and the collaboration
+/// WebSocket, all on one origin (no CORS: browsers only make same-origin requests).
 pub fn router(s: App) -> Router {
-    use axum::http::{HeaderName, HeaderValue, Method};
-    let cors = tower_http::cors::CorsLayer::new()
-        .allow_origin([s
-            .frontend_origin
-            .parse::<HeaderValue>()
-            .expect("validated frontend origin")])
-        .allow_credentials(tower_http::cors::AllowCredentials::predicate(
-            |origin, _| origin != "null",
-        ))
-        .allow_methods([
-            Method::GET,
-            Method::HEAD,
-            Method::POST,
-            Method::PATCH,
-            Method::PUT,
-            Method::DELETE,
-        ])
-        .allow_headers(
-            [
-                "content-type",
-                "authorization",
-                "x-csrf-token",
-                "idempotency-key",
-                "if-match",
-                "upload-offset",
-                "x-chunk-sha256",
-                "range",
-                "if-range",
-                "if-none-match",
-            ]
-            .map(HeaderName::from_static),
-        )
-        .expose_headers(
-            [
-                "etag",
-                "content-range",
-                "accept-ranges",
-                "content-disposition",
-            ]
-            .map(HeaderName::from_static),
-        )
-        .max_age(Duration::from_secs(600));
     Router::new()
-        .route("/", get(web::index))
+        .route("/api", get(web::index))
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/ready", get(web::health))
         .route("/api/v1/auth/login", post(auth::login))
@@ -176,8 +137,10 @@ pub fn router(s: App) -> Router {
         .merge(crate::collaboration::routes())
         .with_state(s.clone())
         .merge(crate::core::manager::routes(&s))
+        .merge(crate::frontend::router(crate::frontend::Frontend::bundled(
+            s.clone(),
+        )))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(s.clone(), auth::security))
-        .layer(cors)
         .layer(TraceLayer::new_for_http())
 }

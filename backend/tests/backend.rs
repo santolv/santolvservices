@@ -440,7 +440,7 @@ async fn account_profile_is_private_mutable_and_protected_by_csrf(pool: PgPool) 
             "/api/v1/auth/login",
             None,
             &[
-                ("origin", "http://localhost:5500"),
+                ("origin", "http://localhost:8080"),
                 ("content-type", "application/json"),
             ],
             Body::from(
@@ -525,19 +525,13 @@ async fn account_profile_is_private_mutable_and_protected_by_csrf(pool: PgPool) 
     assert_eq!(reset, StatusCode::OK);
     assert_eq!(saved["display_name"], Value::Null);
 
-    let web = santolvdrive::frontend::router(
-        santolvdrive::frontend::Frontend::bundled(
-            "http://localhost:5500",
-            "http://127.0.0.1:8080",
-            h.app,
-        )
-        .unwrap(),
-    );
+    // Pages share the API's router and origin.
+    let web = santolvdrive::router(h.app);
     let page = |cookie: &str| {
         web.clone().oneshot(
             Request::builder()
                 .uri("/account/")
-                .header("host", "localhost:5500")
+                .header("host", "localhost:8080")
                 .header("cookie", cookie)
                 .body(Body::empty())
                 .unwrap(),
@@ -556,20 +550,13 @@ async fn account_profile_is_private_mutable_and_protected_by_csrf(pool: PgPool) 
 
 #[sqlx::test]
 async fn only_authenticated_users_get_pages_and_only_allowed_modules_can_be_used(pool: PgPool) {
-    use santolvdrive::{admin, core::manager, frontend};
+    use santolvdrive::{admin, core::manager};
     let h = Harness::new(pool).await;
-    let web = frontend::router(
-        frontend::Frontend::bundled(
-            "http://localhost:5500",
-            "http://127.0.0.1:8080",
-            h.app.clone(),
-        )
-        .unwrap(),
-    );
+    let web = santolvdrive::router(h.app.clone());
     let page = |path: &str, cookie: &str| {
         let request = Request::builder()
             .uri(path)
-            .header("host", "localhost:5500")
+            .header("host", "localhost:8080")
             .header("cookie", cookie)
             .body(Body::empty())
             .unwrap();
@@ -620,7 +607,6 @@ async fn only_authenticated_users_get_pages_and_only_allowed_modules_can_be_used
         "/server.json",
         "/photos/AGENTS.md",
         "/drive/../../server.json",
-        "/api/v1/me",
     ] {
         assert_eq!(
             page(route, "").await.unwrap().status(),
@@ -652,7 +638,7 @@ async fn only_authenticated_users_get_pages_and_only_allowed_modules_can_be_used
                     "/api/v1/auth/login",
                     None,
                     &[
-                        ("origin", "http://localhost:5500"),
+                        ("origin", "http://localhost:8080"),
                         ("content-type", "application/json"),
                     ],
                     Body::from(data),
@@ -1711,7 +1697,7 @@ async fn short_cookie_sessions_restore_csrf_after_reload_and_expire(pool: PgPool
             "/api/v1/auth/login",
             None,
             &[
-                ("origin", "http://localhost:5500"),
+                ("origin", "http://localhost:8080"),
                 ("content-type", "application/json"),
             ],
             Body::from(
@@ -1746,7 +1732,7 @@ async fn short_cookie_sessions_restore_csrf_after_reload_and_expire(pool: PgPool
                 "GET",
                 "/api/v1/me",
                 None,
-                &[("origin", "http://localhost:5500"), ("cookie", cookie)],
+                &[("origin", "http://localhost:8080"), ("cookie", cookie)],
                 Body::empty(),
             )
             .await;
@@ -1761,7 +1747,7 @@ async fn short_cookie_sessions_restore_csrf_after_reload_and_expire(pool: PgPool
             "/api/v1/spaces",
             None,
             &[
-                ("origin", "http://localhost:5500"),
+                ("origin", "http://localhost:8080"),
                 ("cookie", cookie),
                 ("x-csrf-token", value["csrf_token"].as_str().unwrap()),
                 ("idempotency-key", "restored-cookie"),
@@ -2617,7 +2603,7 @@ impl Harness {
             db,
             root: root.path().into(),
             origin: "http://localhost:8080".into(),
-            frontend_origin: santolvdrive::web::default_frontend_origin(),
+            public: Default::default(),
             secure: false,
             hashes: Arc::new(tokio::sync::Semaphore::new(2)),
             transfers: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -2866,37 +2852,19 @@ async fn current_object(
 }
 
 #[sqlx::test]
-async fn independent_frontend_cors_keeps_cookie_authentication_and_csrf(pool: PgPool) {
+async fn single_origin_keeps_cookie_authentication_csrf_and_rejects_other_origins(pool: PgPool) {
     let h = Harness::new(pool).await;
-    let user = h.account("independent-client").await;
-    let frontend = "http://localhost:5500";
-    let (status, headers, _) = h
-        .req(
-            "OPTIONS",
-            "/api/v1/auth/login",
-            None,
-            &[
-                ("origin", frontend),
-                ("access-control-request-method", "POST"),
-                (
-                    "access-control-request-headers",
-                    "content-type,x-csrf-token,idempotency-key",
-                ),
-            ],
-            Body::empty(),
-        )
-        .await;
-    assert!(status.is_success());
-    assert_eq!(headers["access-control-allow-origin"], frontend);
-    assert_eq!(headers["access-control-allow-credentials"], "true");
+    let user = h.account("same-origin-client").await;
+    // Pages and API share http://localhost:8080 (the Host the harness sends).
+    let suite = "http://localhost:8080";
     let (status, headers, bytes) = h
         .req(
             "POST",
             "/api/v1/auth/login",
             None,
             &[
-                ("origin", frontend),
-                ("sec-fetch-site", "same-site"),
+                ("origin", suite),
+                ("sec-fetch-site", "same-origin"),
                 ("content-type", "application/json"),
             ],
             Body::from(
@@ -2906,14 +2874,12 @@ async fn independent_frontend_cors_keeps_cookie_authentication_and_csrf(pool: Pg
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["access-control-allow-origin"], frontend);
-    let cookie = headers["set-cookie"]
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .to_owned();
+    // No CORS: nothing grants another origin access.
+    assert!(!headers.contains_key("access-control-allow-origin"));
+    let set_cookie = headers["set-cookie"].to_str().unwrap();
+    assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("SameSite=Strict"));
+    assert!(!set_cookie.contains("Secure"), "local HTTP cookie");
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
     let result: Value = serde_json::from_slice(&bytes).unwrap();
     let csrf = result["csrf_token"].as_str().unwrap();
     let (status, _, _) = h
@@ -2921,7 +2887,7 @@ async fn independent_frontend_cors_keeps_cookie_authentication_and_csrf(pool: Pg
             "GET",
             "/api/v1/me",
             None,
-            &[("origin", frontend), ("cookie", &cookie)],
+            &[("origin", suite), ("cookie", &cookie)],
             Body::empty(),
         )
         .await;
@@ -2933,34 +2899,38 @@ async fn independent_frontend_cors_keeps_cookie_authentication_and_csrf(pool: Pg
             "/api/v1/spaces",
             None,
             &[
-                ("origin", frontend),
+                ("origin", suite),
                 ("cookie", &cookie),
                 ("idempotency-key", &key),
             ],
             json!({"name":"must-not-create"}),
         )
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::FORBIDDEN, "CSRF token still required");
     let (status, _) = h
         .json(
             "POST",
             "/api/v1/spaces",
             None,
             &[
-                ("origin", frontend),
+                ("origin", suite),
                 ("cookie", &cookie),
                 ("x-csrf-token", csrf),
                 ("idempotency-key", &key),
-                ("sec-fetch-site", "same-site"),
+                ("sec-fetch-site", "same-origin"),
             ],
-            json!({"name":"Frontend separado"}),
+            json!({"name":"Mismo origen"}),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    // The old separate page port, other loopback names for another request host, and other
+    // sites are all different origins now.
     for origin in [
-        "http://localhost:5501",
+        "http://localhost:5500",
+        "http://127.0.0.1:8080",
+        "https://localhost:8080",
         "http://evil.example",
-        "http://localhost.evil.example:5500",
+        "http://localhost.evil.example:8080",
     ] {
         let (_, headers, _) = h
             .req(
@@ -2984,9 +2954,223 @@ async fn independent_frontend_cors_keeps_cookie_authentication_and_csrf(pool: Pg
                 Body::empty(),
             )
             .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{origin}");
         assert!(!headers.contains_key("access-control-allow-origin"));
     }
+    // A link from another site may open a page, but never reach the API cross-site.
+    let navigate = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "navigate"),
+        ("sec-fetch-dest", "document"),
+    ];
+    let (status, _, _) = h
+        .req("GET", "/drive/", None, &navigate, Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "page opens (to sign in)");
+    let (status, _, _) = h
+        .req("GET", "/api/v1/me", None, &navigate, Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = h
+        .req(
+            "GET",
+            "/drive/",
+            None,
+            &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "cors")],
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Pages use relative API URLs and a same-origin CSP.
+    let (status, headers, page) = h
+        .req("GET", "/", None, &[("cookie", &cookie)], Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("const API_ORIGIN='';"));
+    assert!(!page.contains("localhost:8443") && !page.contains("localhost:5500"));
+    let csp = headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("connect-src 'self';"), "{csp}");
+}
+
+#[sqlx::test]
+async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_address(pool: PgPool) {
+    let mut h = Harness::new(pool).await;
+    let user = h.account("tunnel-user").await;
+    let public = "suite.example.com";
+    let quick = "plain-words-three.trycloudflare.com";
+    let login = json!({"username":user.username,"password":"very strong test password"});
+    let tunnel = |host: &'static str, client: &'static str| {
+        vec![
+            ("host", host),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-for", client),
+            ("cf-connecting-ip", client),
+            ("cf-visitor", r#"{"scheme":"https"}"#),
+            ("content-type", "application/json"),
+        ]
+    };
+    let send = |h: &Harness, headers: Vec<(&'static str, &'static str)>, body: Body| {
+        let api = h.api.clone();
+        async move {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login")
+                .extension(ConnectInfo(
+                    "127.0.0.1:40000".parse::<std::net::SocketAddr>().unwrap(),
+                ));
+            for (k, v) in headers {
+                request = request.header(k, v);
+            }
+            let response = api.oneshot(request.body(body).unwrap()).await.unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (
+                status,
+                headers,
+                String::from_utf8_lossy(&bytes).into_owned(),
+            )
+        }
+    };
+    // Not configured: a tunnel name is just an unknown host.
+    let (status, _, body) = send(
+        &h,
+        tunnel(public, "203.0.113.7"),
+        Body::from(login.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("host_not_allowed"));
+
+    h.app.public = santolvdrive::web::PublicHosts {
+        hosts: vec![public.into()],
+        quick_tunnels: true,
+    };
+    h.api = router(h.app.clone());
+    for host in [public, quick] {
+        let mut headers = tunnel(host, "203.0.113.7");
+        headers.push((
+            "origin",
+            if host == public {
+                "https://suite.example.com"
+            } else {
+                "https://plain-words-three.trycloudflare.com"
+            },
+        ));
+        let (status, response, _) = send(&h, headers, Body::from(login.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+        let cookie = response["set-cookie"].to_str().unwrap();
+        assert!(
+            cookie.contains("; Secure") && cookie.contains("SameSite=Strict"),
+            "{cookie}"
+        );
+        assert!(response.contains_key("strict-transport-security"));
+    }
+    // HTTP at the edge, missing visitor address, other proxies and a foreign Origin are refused.
+    let refusals: Vec<(Vec<(&'static str, &'static str)>, &str)> = vec![
+        (
+            vec![
+                ("host", public),
+                ("x-forwarded-proto", "http"),
+                ("cf-connecting-ip", "203.0.113.7"),
+            ],
+            "https_required",
+        ),
+        (
+            vec![("host", public), ("x-forwarded-proto", "https")],
+            "proxy_not_configured",
+        ),
+        (
+            vec![
+                ("host", public),
+                ("x-forwarded-proto", "https"),
+                ("cf-connecting-ip", "not-an-ip"),
+            ],
+            "proxy_not_configured",
+        ),
+        (
+            {
+                let mut headers = tunnel(public, "203.0.113.7");
+                headers.push(("x-forwarded-host", "evil.example"));
+                headers
+            },
+            "proxy_not_configured",
+        ),
+        (
+            {
+                let mut headers = tunnel(public, "203.0.113.7");
+                headers.push(("origin", "http://suite.example.com"));
+                headers
+            },
+            "origin_not_allowed",
+        ),
+        (
+            {
+                let mut headers = tunnel(public, "203.0.113.7");
+                headers.push(("origin", "http://localhost:8080"));
+                headers
+            },
+            "origin_not_allowed",
+        ),
+        (
+            vec![
+                ("host", "suite.example.com:443"),
+                ("x-forwarded-proto", "https"),
+                ("cf-connecting-ip", "203.0.113.7"),
+            ],
+            "host_not_allowed",
+        ),
+        (
+            vec![
+                ("host", "a.b.trycloudflare.com"),
+                ("x-forwarded-proto", "https"),
+                ("cf-connecting-ip", "203.0.113.7"),
+            ],
+            "host_not_allowed",
+        ),
+        // Local names never accept forwarded metadata.
+        (
+            vec![("host", "localhost:8080"), ("x-forwarded-proto", "https")],
+            "proxy_not_configured",
+        ),
+        (
+            vec![
+                ("host", "localhost:8080"),
+                ("cf-connecting-ip", "203.0.113.7"),
+            ],
+            "proxy_not_configured",
+        ),
+    ];
+    for (headers, code) in refusals {
+        let (status, _, body) = send(&h, headers.clone(), Body::from(login.to_string())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{headers:?}");
+        assert!(body.contains(code), "{headers:?}: {body}");
+    }
+    // Failed logins are limited per visitor address, not per tunnel (all tunnel traffic comes
+    // from loopback): one visitor's failures do not delay another's login.
+    let wrong = json!({"username":user.username,"password":"wrong password for tunnel test"});
+    let (status, _, _) = send(
+        &h,
+        tunnel(public, "198.51.100.1"),
+        Body::from(wrong.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, body) = send(
+        &h,
+        tunnel(public, "198.51.100.1"),
+        Body::from(login.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    let (status, _, _) = send(
+        &h,
+        tunnel(public, "198.51.100.2"),
+        Body::from(login.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[sqlx::test]

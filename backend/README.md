@@ -38,10 +38,43 @@ desde `backend/` y usa el mismo comando de arranque de tu plataforma.
 El instalador solicita las credenciales iniciales del administrador y prepara
 `backend/servidor/` con el ejecutable, `server.json`, los archivos
 (`data/`) y el clúster PostgreSQL (`postgres/`). Abre
-[localhost:5500](http://localhost:5500/) en el mismo equipo. La API local
-escucha en [localhost:8443](http://localhost:8443/). Los comandos se pueden
+[localhost:8443](http://localhost:8443/) en el mismo equipo: un único servidor
+HTTP (`127.0.0.1:8443`) entrega las páginas, la API, los editores y el
+WebSocket colaborativo, todo en el mismo origen. Los comandos se pueden
 ejecutar desde cualquier carpeta usando el ejecutable instalado, que carga
 `server.json` de su propia carpeta. `--config RUTA` elige otra configuración.
+
+### Un solo servidor y acceso con Cloudflare Tunnel
+
+El ejecutable escucha solo en `127.0.0.1:8443` y sirve en ese único origen las
+páginas, la API (`/api/v1/...`), los editores (`/apps/...`) y el WebSocket
+colaborativo. No hace falta otro servidor HTTP, proxy ni puerto. Seguridad:
+
+- **Host:** solo `localhost`, `127.0.0.1` y `[::1]` con el puerto configurado, más los nombres públicos que se autoricen (abajo).
+- **Origin:** un navegador solo puede llamar desde el mismo origen de la petición. Sin CORS; se rechazan `Origin: null` y `Sec-Fetch-Site: cross-site`.
+- **CSRF:** cookie `drive_session` `HttpOnly` y `SameSite=Strict`, más la cabecera `X-CSRF-Token` en cada escritura.
+- **CSP:** por página con nonce y `connect-src 'self'` (los editores añaden su WebSocket `ws://`/`wss://` del mismo origen).
+- **Proxys:** en los nombres locales se rechazan las cabeceras de proxy (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Cf-*`).
+
+Para publicar la suite con [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/),
+`cloudflared` debe apuntar a `http://127.0.0.1:8443` **sin** reescribir la
+cabecera Host (no usar `httpHostHeader`), y hay que autorizar los nombres en
+`server.json`. Después se reinicia el servidor.
+
+```json
+"public_hosts": ["suite.ejemplo.com"],
+"quick_tunnels": false
+```
+
+- **Dominios propios:** `public_hosts` acepta hasta 16 nombres exactos, en minúsculas, sin esquema, puerto ni comodines.
+- **Túneles temporales:** `quick_tunnels: true` acepta los de `cloudflared tunnel --url http://127.0.0.1:8443` (`<nombre>.trycloudflare.com`), cuyo nombre cambia en cada arranque. Solo se aceptan nombres de un nivel bajo ese dominio, que no pueden resolver a esta máquina.
+- **Requisitos de cada petición pública:** HTTPS en el borde (`X-Forwarded-Proto: https`) y la dirección del visitante (`Cf-Connecting-Ip`), que sustituye a la de loopback en los límites de intentos de inicio de sesión. Se rechazan `Forwarded`, `X-Forwarded-Host` y `X-Real-IP`.
+- **Cookies y HSTS:** por el túnel las cookies son `Secure` y se envía `Strict-Transport-Security`.
+- **Sin configurar:** los nombres públicos reciben `403 host_not_allowed`.
+- **Variables de entorno:** `PUBLIC_HOSTS` (separados por comas) y `QUICK_TUNNELS=true` hacen lo mismo sin `server.json`.
+
+Los `server.json` anteriores con `frontend_origin` siguen cargando: el campo se
+ignora y ya no se escribe.
 
 Para actualizar, detén el servidor, guarda una copia consistente de PostgreSQL
 y del almacenamiento, y sustituye el ejecutable de `servidor/`. Reutiliza su
@@ -218,4 +251,4 @@ PostgreSQL registra la ubicación de cada nodo y las operaciones pendientes. Un 
 
 La respuesta `storage_pending` indica trabajo pendiente en disco. Los cambios estructurales del espacio esperan a que se complete. Los destinos ocupados por contenido no registrado no se sobrescriben. Las rutas se validan, se rechazan enlaces simbólicos y los permisos del directorio de datos deben restringirse al proceso del servidor. Toda modificación de la estructura debe hacerse mediante la API.
 
-La API entrega solo datos y contenidos, sin HTML. El frontend independiente se abre por `http://localhost:5500`; incluye menú Nuevo de ancho fijo, acciones con clic derecho y teclado, y selector de carpetas para mover. No se añaden dependencias ni programas: el backend sigue en Rust y PostgreSQL continúa siendo la excepción autorizada.
+Las páginas y la API comparten servidor y origen: las páginas llaman a la API con rutas relativas (`/api/v1/...`) y no hay CORS. Drive incluye menú Nuevo de ancho fijo, acciones con clic derecho y teclado, y selector de carpetas para mover. No se añaden dependencias ni programas: el backend sigue en Rust y PostgreSQL continúa siendo la excepción autorizada.

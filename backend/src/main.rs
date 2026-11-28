@@ -134,28 +134,8 @@ async fn run(
             "--frontend es una opción antigua; se sirve Inicio, Drive y Fotos desde el servidor central."
         );
     }
-    let frontend = if config.app_origin.starts_with("http://") {
-        let view = santolvdrive::frontend::Frontend::bundled(
-            &config.frontend_origin,
-            &config.app_origin,
-            s.clone(),
-        )?;
-        let origin = url::Url::parse(&config.frontend_origin)?;
-        let socket = tokio::net::TcpListener::bind((
-            std::net::Ipv4Addr::LOCALHOST,
-            origin.port().ok_or("frontend requires a port")?,
-        ))
-        .await?;
-        println!("Servicios: {}", config.frontend_origin);
-        Some(tokio::spawn(santolvdrive::tls::serve_http(
-            socket,
-            santolvdrive::frontend::router(view),
-            shutdown(),
-        )))
-    } else {
-        None
-    };
-    println!("Servidor local: {}", config.app_origin);
+    // One listener serves the pages, the API and the collaboration WebSocket.
+    println!("Santolv Services: {}", config.app_origin);
     if let Some(pid) = database.as_ref().and_then(Managed::pid) {
         println!("Santolv PID {} | PostgreSQL PID {pid}", std::process::id());
     }
@@ -172,10 +152,6 @@ async fn run(
     };
     task.abort();
     let _ = task.await;
-    if let Some(frontend) = frontend {
-        frontend.abort();
-        let _ = frontend.await;
-    }
     result?;
     Ok(())
 }

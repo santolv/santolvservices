@@ -88,9 +88,12 @@ async fn connect(
     upgrade: WebSocketUpgrade,
     mut parts: Parts,
 ) -> Response {
-    // Browsers always send Origin on WebSocket handshakes; only the suite's frontend may connect.
+    // Browsers always send Origin on WebSocket handshakes, and it must be the suite's own origin
+    // for this request (the security middleware also rejects any other Origin): a page on
+    // another site cannot open it (Cross-Site WebSocket Hijacking).
+    let site = parts.extensions.get::<crate::web::Site>();
     let origin = parts.headers.get("origin").and_then(|v| v.to_str().ok());
-    if origin != Some(app.frontend_origin.as_str()) {
+    if !site.is_some_and(|site| origin.is_some_and(|o| o.eq_ignore_ascii_case(&site.origin))) {
         return Error(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
     }
     // Cookie sessions only: a bearer token is never accepted from a page.

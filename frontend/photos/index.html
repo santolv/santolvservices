@@ -515,7 +515,7 @@ $('content').addEventListener('scroll',hideGlassTooltip,{passive:true});
 window.addEventListener('resize',hideGlassTooltip,{passive:true});
 
 
-const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+const API_ORIGIN='';
 let csrf='',photoSpace=null,libraryCursor=null,photoBusy=false,mediaTail=Promise.resolve(),mediaGeneration=0;
 const mediaUrls=new Map(),mediaRequests=new Map();
 async function photoApi(path,{method='GET',body,headers={}}={}){

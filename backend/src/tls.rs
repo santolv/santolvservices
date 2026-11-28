@@ -91,7 +91,8 @@ async fn serve_listener(
                 tasks.spawn(async move {
                     let mut builder=hyper::server::conn::http1::Builder::new();
                     builder.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(30)).max_buf_size(32*1024);
-                    let connection=builder.serve_connection(TokioIo::new(io),TowerToHyperService::new(app));tokio::pin!(connection);
+                    // with_upgrades: hands upgraded connections (the collaboration WebSocket) to their handler.
+                    let connection=builder.serve_connection(TokioIo::new(io),TowerToHyperService::new(app)).with_upgrades();tokio::pin!(connection);
                     let result=tokio::select! {
                         result=&mut connection=>result,
                         _=signal.changed()=>{connection.as_mut().graceful_shutdown();connection.await}

@@ -15,8 +15,16 @@ pub struct Config {
     #[serde(default)]
     pub managed_postgres: Option<PathBuf>,
     pub app_origin: String,
-    #[serde(default = "crate::web::default_frontend_origin")]
-    pub frontend_origin: String,
+    /// Obsolete: pages used to be served on a second port. Accepted (and ignored) so existing
+    /// installations keep loading; never written again.
+    #[serde(default, skip_serializing)]
+    pub frontend_origin: Option<String>,
+    /// Custom domains that reach this server through Cloudflare Tunnel (lowercase host names).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_hosts: Vec<String>,
+    /// Also accept Cloudflare quick-tunnel names (`<random>.trycloudflare.com`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick_tunnels: bool,
     pub bind: SocketAddr,
     pub storage_root: PathBuf,
     pub tls_cert_file: Option<PathBuf>,
@@ -71,8 +79,18 @@ impl Config {
             database_url: env::var("DATABASE_URL")?,
             managed_postgres: None,
             app_origin: env::var("APP_ORIGIN").unwrap_or("http://localhost:8443".into()),
-            frontend_origin: env::var("FRONTEND_ORIGIN")
-                .unwrap_or_else(|_| crate::web::default_frontend_origin()),
+            frontend_origin: None,
+            public_hosts: env::var("PUBLIC_HOSTS")
+                .map(|hosts| {
+                    hosts
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|host| !host.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            quick_tunnels: env::var("QUICK_TUNNELS").as_deref() == Ok("true"),
             bind: env::var("BIND")
                 .unwrap_or("127.0.0.1:8443".into())
                 .parse()?,
@@ -92,17 +110,15 @@ impl Config {
         Ok(c)
     }
     pub fn validate(&self) -> Result<()> {
-        let frontend = url::Url::parse(&self.frontend_origin)?;
-        if frontend.scheme() != "http"
-            || frontend.host_str() != Some("localhost")
-            || self.frontend_origin != frontend.origin().ascii_serialization()
-            || frontend.path() != "/"
-            || frontend.query().is_some()
-            || frontend.fragment().is_some()
-            || !frontend.username().is_empty()
-            || frontend.password().is_some()
-        {
-            return Err("FRONTEND_ORIGIN must be an exact HTTP localhost origin, for example http://localhost:5500".into());
+        if self.public_hosts.len() > 16 {
+            return Err("at most 16 public hosts".into());
+        }
+        for host in &self.public_hosts {
+            if !crate::web::PublicHosts::valid_name(host)
+                || host.ends_with(crate::web::QUICK_TUNNEL_DOMAIN)
+            {
+                return Err(format!("invalid public host {host:?}: use a lowercase domain name without scheme, port or wildcard (quick tunnels: quick_tunnels = true)").into());
+            }
         }
         let u = url::Url::parse(&self.app_origin)?;
         if !u.username().is_empty()
@@ -164,7 +180,10 @@ impl Config {
             self.trash_retention_days,
         )
         .await?;
-        app.frontend_origin = self.frontend_origin.clone();
+        app.public = crate::web::PublicHosts {
+            hosts: self.public_hosts.clone(),
+            quick_tunnels: self.quick_tunnels,
+        };
 
         Ok((app, database))
     }
@@ -237,7 +256,9 @@ async fn automatic_config(root: &Path, app_origin: String, bin: PathBuf) -> Resu
         managed_postgres: None,
 
         app_origin,
-        frontend_origin: crate::web::default_frontend_origin(),
+        frontend_origin: None,
+        public_hosts: Vec::new(),
+        quick_tunnels: false,
         bind: format!("127.0.0.1:{port}").parse()?,
         storage_root: PathBuf::from("data"),
         tls_cert_file: None,
@@ -283,13 +304,11 @@ pub fn configure_local(path: &Path) -> Result<()> {
                 | "storage_root"
                 | "default_quota_bytes"
                 | "trash_retention_days"
+                | "public_hosts"
+                | "quick_tunnels"
         )
     });
     object.insert("app_origin".into(), "http://localhost:8443".into());
-    object.insert(
-        "frontend_origin".into(),
-        crate::web::default_frontend_origin().into(),
-    );
     object.insert("bind".into(), "127.0.0.1:8443".into());
     object.insert("allow_insecure_localhost".into(), true.into());
     object.insert("tls_cert_file".into(), serde_json::Value::Null);
@@ -329,7 +348,7 @@ pub async fn install(args: &[String]) -> Result<()> {
     if args == ["--check"] {
         println!(
             "{}",
-            serde_json::json!({"os":env::consts::OS,"architecture":env::consts::ARCH,"runtime":"native Rust","ingress":"local loopback only","default_origin":"http://localhost:8443","frontend_origin":"http://localhost:5500","local_target":"HTTP loopback (optional Rustls HTTPS)","automatic_dependencies":["PostgreSQL when missing"],"external_programs_installed":false,"changes_made":false})
+            serde_json::json!({"os":env::consts::OS,"architecture":env::consts::ARCH,"runtime":"native Rust","ingress":"local loopback only","default_origin":"http://localhost:8443","local_target":"HTTP loopback (optional Rustls HTTPS)","automatic_dependencies":["PostgreSQL when missing"],"external_programs_installed":false,"changes_made":false})
         );
         return Ok(());
     }
@@ -462,7 +481,7 @@ pub async fn install(args: &[String]) -> Result<()> {
     println!(
         "Santolv Services instalado. Ejecuta \"{}\" serve. Web: {}.",
         binary.display(),
-        config.frontend_origin
+        config.app_origin
     );
 
     app.db.close().await;
@@ -479,7 +498,9 @@ mod tests {
             database_url: "postgres://localhost/test".into(),
             managed_postgres: None,
             app_origin: "http://127.0.0.1:8443".into(),
-            frontend_origin: crate::web::default_frontend_origin(),
+            frontend_origin: None,
+            public_hosts: Vec::new(),
+            quick_tunnels: false,
             bind: "127.0.0.1:8443".parse().unwrap(),
             storage_root: "data".into(),
             tls_cert_file: None,
@@ -507,22 +528,33 @@ mod tests {
         assert!(c.validate().is_err());
     }
     #[test]
-    fn frontend_origin_cannot_be_wildcard_file_or_external() {
+    fn public_hosts_are_exact_domains_and_the_old_frontend_origin_is_ignored() {
         let mut c = config();
-        for origin in [
-            "*",
-            "null",
-            "file://",
-            "http://evil.example:5500",
-            "http://localhost:5500/",
-            "http://user@localhost:5500",
-            "http://localhost:5500/path",
+        for host in [
+            "*.example.com",
+            "https://suite.example.com",
+            "suite.example.com:443",
+            "localhost",
+            "127.0.0.1",
+            "Suite.example.com",
+            "abc.trycloudflare.com",
         ] {
-            c.frontend_origin = origin.into();
-            assert!(c.validate().is_err(), "{origin}");
+            c.public_hosts = vec![host.into()];
+            assert!(c.validate().is_err(), "{host}");
         }
-        c.frontend_origin = "http://localhost:5500".into();
+        c.public_hosts = vec!["suite.example.com".into()];
+        c.quick_tunnels = true;
         c.validate().unwrap();
+        // Installations written before the unified server still load; the field is dropped.
+        let mut old = serde_json::to_value(config()).unwrap();
+        old["frontend_origin"] = "http://localhost:5500".into();
+        let loaded: super::Config = serde_json::from_value(old).unwrap();
+        loaded.validate().unwrap();
+        assert!(
+            !serde_json::to_string(&loaded)
+                .unwrap()
+                .contains("frontend_origin")
+        );
     }
     #[test]
     fn configuration_migration_preserves_data_credentials_and_original_backup() {

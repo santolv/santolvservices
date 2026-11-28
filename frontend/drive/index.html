@@ -339,7 +339,7 @@ main{grid-column:2;grid-row:2;position:relative;min-width:0;min-height:0;overflo
 <script>
 
 'use strict';
-const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+const API_ORIGIN='';
 const apiUrl=path=>API_ORIGIN+path;
 const credentials='include';
 const $=id=>document.getElementById(id), esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -647,7 +647,7 @@ async function moveDialog(){
  }await draw();
 }
 async function connectAPI(){
- if(location.protocol==='file:'){document.body.hidden=true;location.replace('http://localhost:5500/');return}
+ if(location.protocol==='file:'){document.body.hidden=true;location.replace('http://localhost:8443/');return}
  try{await enter()}catch(error){if(!document.body.hidden)toast(message(error))}
 }
 window.addEventListener('pageshow',connectAPI);

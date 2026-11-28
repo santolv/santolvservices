@@ -85,7 +85,7 @@ fn app_state(db: PgPool, root: &std::path::Path) -> App {
         db,
         root: root.into(),
         origin: "http://localhost:8443".into(),
-        frontend_origin: "http://localhost:5500".into(),
+        public: Default::default(),
         secure: false,
         hashes: Arc::new(Semaphore::new(2)),
         transfers: Arc::new(Semaphore::new(8)),

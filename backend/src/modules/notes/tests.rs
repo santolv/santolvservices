@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::{App, auth, core::manager, frontend, router};
+use crate::{App, auth, core::manager, router};
 
 const NOTES: &str = "/api/v1/notes";
 const TASKS: &str = "/api/v1/tasks";
@@ -86,7 +86,7 @@ fn app_state(db: PgPool, root: &tempfile::TempDir) -> App {
         db,
         root: root.path().into(),
         origin: "http://localhost:8443".into(),
-        frontend_origin: "http://localhost:5500".into(),
+        public: Default::default(),
         secure: false,
         hashes: Arc::new(Semaphore::new(2)),
         transfers: Arc::new(Semaphore::new(8)),
@@ -404,9 +404,8 @@ async fn navigation_and_catalog_follow_core_activation_and_denials(db: PgPool) {
     let root = tempfile::tempdir().unwrap();
     let app = app_state(db.clone(), &root);
     let api = router(app.clone());
-    let pages = frontend::router(
-        frontend::Frontend::bundled(&app.frontend_origin, &app.origin, app.clone()).unwrap(),
-    );
+    // Pages are served by the same router (and origin) as the API.
+    let pages = api.clone();
     let (owner, token) = user(&db, "notes-navigation").await;
     let (_, other) = user(&db, "notes-other").await;
     let card = "class=\"service\" href=\"/notes/\"";
@@ -415,7 +414,7 @@ async fn navigation_and_catalog_follow_core_activation_and_denials(db: PgPool) {
         let pages = pages.clone();
         let mut request = Request::builder()
             .uri(path)
-            .header("host", "localhost:5500");
+            .header("host", "localhost:8443");
         if let Some(token) = token {
             request = request.header("cookie", format!("drive_session={token}"));
         }

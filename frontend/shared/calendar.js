@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const API_ORIGIN=location.protocol==='https:'?location.origin:'http://localhost:8443';
+  const API_ORIGIN='';
   const $ = id => document.getElementById(id);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const localTime = date => {

@@ -83,8 +83,9 @@ Servidor en `backend/src/collaboration/`; diseño y límites en
 - `cargo audit` del backend: `smallstr` 0.3.1 está marcado como **sin mantenimiento**
   (RUSTSEC-2026-0215). No es una vulnerabilidad conocida y no tiene versión corregida. Es una
   dependencia obligatoria de `yrs` 0.28.2, la última versión, y no hay función que permita
-  quitarla. Con `--deny warnings` el CI falla. Aceptar la excepción o sustituir la dependencia lo
-  decide el propietario.
+  quitarla. El propietario aceptó la excepción el 28/11/2026: el CI ignora solo ese aviso
+  (`--ignore RUSTSEC-2026-0215`) y sigue rechazando cualquier otro. Se retirará cuando `yrs` deje
+  de depender de `smallstr`; hay que revisarlo en cada actualización de `yrs`.
 - Colaboración:
   - **Revocación:** se aplica en 5 s como máximo, no al instante.
   - **Contenido arbitrario:** sin validación semántica por editor, un usuario con permiso de edición

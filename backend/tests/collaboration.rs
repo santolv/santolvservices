@@ -66,8 +66,14 @@ impl Server {
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        // The production serving path (hyper connection builder), so WebSocket upgrades are
+        // tested exactly as the installed server handles them.
+        let service = router(app.clone());
+        tokio::spawn(async move {
+            santolvdrive::tls::serve_http(listener, service, std::future::pending())
+                .await
+                .unwrap()
+        });
         Self {
             app,
             addr,

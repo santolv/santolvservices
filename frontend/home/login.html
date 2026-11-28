@@ -87,7 +87,15 @@ get('cancel').addEventListener('click',event=>run(event.currentTarget,async()=>{
   await api('/auth/logout',null);
   location.replace('/');
 }));
-api('/me').then(session=>{if(!submitted&&session.must_change_password)passwordChange(session)}).catch(()=>{});
+// A link from another site arrives without the SameSite=Strict cookie, so this page is shown
+// even with a session; this same-origin request carries it: reload once to enter the suite.
+api('/me').then(session=>{
+  if(submitted)return;
+  if(session.must_change_password){passwordChange(session);return}
+  // At most once every 10 s, so a session the pages do not accept can never loop.
+  let recent=false;try{recent=Date.now()-Number(sessionStorage.getItem('santolv-login-reload')||0)<10000;sessionStorage.setItem('santolv-login-reload',String(Date.now()))}catch{}
+  if(!recent)location.replace('/');
+}).catch(()=>{});
 </script>
 </body>
 </html>

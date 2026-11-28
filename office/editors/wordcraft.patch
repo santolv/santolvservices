@@ -1,0 +1,1307 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 17f5d35..b90a690 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -247,11 +247,20 @@ dependencies = [
+  "objc2-foundation 0.3.2",
+  "parking_lot",
+  "percent-encoding",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+  "wl-clipboard-rs",
+  "x11rb",
+ ]
+ 
++[[package]]
++name = "arc-swap"
++version = "1.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "arrayref"
+ version = "0.3.9"
+@@ -1695,6 +1704,20 @@ version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+ 
++[[package]]
++name = "dashmap"
++version = "6.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
++dependencies = [
++ "cfg-if",
++ "crossbeam-utils",
++ "hashbrown 0.14.5",
++ "lock_api",
++ "once_cell",
++ "parking_lot_core",
++]
++
+ [[package]]
+ name = "der"
+ version = "0.7.10"
+@@ -2098,7 +2121,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+ dependencies = [
+  "libc",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -2157,6 +2180,9 @@ name = "fastrand"
+ version = "2.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++dependencies = [
++ "getrandom 0.4.3",
++]
+ 
+ [[package]]
+ name = "fax"
+@@ -2379,7 +2405,7 @@ checksum = "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a"
+ dependencies = [
+  "io-lifetimes 2.0.4",
+  "rustix 1.1.5",
+- "windows-sys 0.52.0",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -2727,6 +2753,12 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "hashbrown"
++version = "0.14.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.15.5"
+@@ -3259,7 +3291,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "20fd6de4ccfcc187e38bc21cfa543cb5a302cb86a8b114eb7f0bf0dc9f8ac00f"
+ dependencies = [
+  "io-lifetimes 3.0.1",
+- "windows-sys 0.52.0",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -4201,7 +4233,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+ dependencies = [
+  "libc",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -4710,7 +4742,7 @@ dependencies = [
+  "once_cell",
+  "socket2",
+  "tracing",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -5061,7 +5093,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -5130,7 +5162,7 @@ dependencies = [
+  "security-framework",
+  "security-framework-sys",
+  "webpki-root-certs",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -5196,6 +5228,16 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
++[[package]]
++name = "santolv-office-collab"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "wasm-bindgen",
++ "web-sys",
++ "yrs",
++]
++
+ [[package]]
+ name = "schannel"
+ version = "0.1.30"
+@@ -5650,6 +5692,15 @@ dependencies = [
+  "version_check",
+ ]
+ 
++[[package]]
++name = "smallstr"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
++dependencies = [
++ "smallvec",
++]
++
+ [[package]]
+ name = "smallvec"
+ version = "1.16.2"
+@@ -5929,7 +5980,7 @@ dependencies = [
+  "getrandom 0.4.3",
+  "once_cell",
+  "rustix 1.1.5",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -6976,7 +7027,7 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -7305,7 +7356,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3f3fd376f71958b862e7afb20cfe5a22830e1963462f3a17f49d82a6c1d1f42d"
+ dependencies = [
+  "bitflags 2.13.2",
+- "windows-sys 0.52.0",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -7643,6 +7694,7 @@ dependencies = [
+  "js-sys",
+  "log",
+  "rfd",
++ "santolv-office-collab",
+  "serde_json",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
+@@ -7857,6 +7909,24 @@ dependencies = [
+  "synstructure",
+ ]
+ 
++[[package]]
++name = "yrs"
++version = "0.28.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
++dependencies = [
++ "arc-swap",
++ "async-lock",
++ "async-trait",
++ "dashmap",
++ "fastrand",
++ "serde",
++ "serde_json",
++ "smallstr",
++ "smallvec",
++ "thiserror 2.0.21",
++]
++
+ [[package]]
+ name = "zbus"
+ version = "5.19.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 82d3f10..a5a73be 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/*", "apps/*", "xtask"]
++members = ["crates/*", "apps/*", "xtask", "santolv/collab"]
+ default-members = ["crates/*", "apps/wordcraft", "apps/wordcraft-cli", "xtask"]
+ 
+ [workspace.package]
+diff --git a/apps/wordcraft-web/Cargo.toml b/apps/wordcraft-web/Cargo.toml
+index 721ee5c..7040486 100644
+--- a/apps/wordcraft-web/Cargo.toml
++++ b/apps/wordcraft-web/Cargo.toml
+@@ -25,6 +25,8 @@ log = { workspace = true }
+ serde_json = { workspace = true }
+ wordcraft-doc = { workspace = true }
+ wordcraft-fonts = { workspace = true }
++# Santolv Services: real-time collaboration (Yrs) with the suite client.
++santolv-office-collab = { path = "../../santolv/collab" }
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+ # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
+diff --git a/apps/wordcraft-web/src/collab.rs b/apps/wordcraft-web/src/collab.rs
+new file mode 100644
+index 0000000..5df7b65
+--- /dev/null
++++ b/apps/wordcraft-web/src/collab.rs
+@@ -0,0 +1,924 @@
++//! Real-time collaboration (Santolv Services): a Yrs document that mirrors the open document, kept
++//! in step with the editor in both directions on every frame.
++//!
++//! - Local edits: after a command changes the document (`Session::rev` moved), the blocks that
++//!   changed (compared by pointer: unchanged blocks share their `Arc`) are written into Yrs with
++//!   the smallest text change, so concurrent typing in the same paragraph merges character by
++//!   character. The update goes to the page (`santolv_office_collab::Page`), which sends it.
++//! - Remote edits: the update is integrated, and only the blocks it touched are rebuilt from Yrs
++//!   into the session's document; the selection follows the text it was in (sticky indices), so
++//!   other people's typing never moves the caret.
++//! - Undo/redo: WordCraft's undo puts back a snapshot of the whole document, which would remove
++//!   other people's work. While collaborating, `edit.undo`/`edit.redo` are handed to a Yrs
++//!   `UndoManager` that only takes back this user's own changes.
++//!
++//! Layout of the Yrs document: `order` (array of block ids), `blocks` (map id → map with `k`:
++//! "p" or "t"; for paragraphs `x`: text with each character's formatting as the `r` attribute and
++//! inline objects as embeds, `p`: paragraph properties; for tables `t`: the table), `meta` (map:
++//! the rest of the document by field, as JSON) and `media` (map: pictures by key, as bytes).
++
++use std::cell::RefCell;
++use std::collections::{BTreeMap, BTreeSet, HashMap};
++use std::rc::Rc;
++use std::sync::Arc;
++
++use santolv_office_collab::yrs::types::text::{Diff, YChange};
++use santolv_office_collab::yrs::types::{Attrs, Event, PathSegment};
++use santolv_office_collab::yrs::undo::Options as UndoOptions;
++use santolv_office_collab::yrs::updates::decoder::Decode;
++use santolv_office_collab::yrs::updates::encoder::Encode;
++use santolv_office_collab::yrs::{
++    Any, Array, ArrayRef, Assoc, DeepObservable, Doc, GetString, IndexedSequence, Map, MapPrelim, MapRef, OffsetKind, Options, Out,
++    ReadTxn, StickyIndex, Text, TextPrelim, TextRef, Transact, TransactionMut, UndoManager, Update,
++};
++use santolv_office_collab::{Inbound, LOCAL, Page};
++use serde_json::{Value, json};
++use wordcraft_doc::para::{InlineObject, OBJ, Run};
++use wordcraft_doc::props::CharProps;
++use wordcraft_doc::{Block, Document, Paragraph, Pos, StoryRef};
++use wordcraft_engine::Session;
++
++/// Origin of transactions that integrate the server's updates.
++const REMOTE: &str = "santolv-remote";
++/// Typing within this many milliseconds is one undo step, as in the editor.
++const UNDO_GROUP_MS: u64 = 600;
++
++/// What the shell must do after a frame of collaboration work.
++#[derive(Default)]
++pub struct Requests {
++    /// Write the document's file now (autosave asked by the page).
++    pub save: bool,
++}
++
++pub struct Collab {
++    page: Page,
++    /// The document the host opened (its `document_id`), once known.
++    document: Option<u64>,
++    /// The blank document the editor starts with, before the host's arrives.
++    initial: Option<u64>,
++    mirror: Option<Mirror>,
++    stopped: bool,
++}
++
++impl Collab {
++    /// Collaboration for a hosted editor page (the canvas carries the suite's client).
++    pub fn connect(canvas: &str, ctx: egui::Context) -> Option<Self> {
++        let page = Page::connect("wordcraft", canvas, move || ctx.request_repaint())?;
++        Some(Self { page, document: None, initial: None, mirror: None, stopped: false })
++    }
++
++    /// Exchange this frame's changes with the page.
++    pub fn frame(&mut self, session: &mut Session) -> Requests {
++        let mut requests = Requests::default();
++        if self.stopped {
++            return requests;
++        }
++        let id = session.document_id();
++        match (self.initial, self.document) {
++            (None, _) => {
++                self.initial = Some(id);
++                return requests;
++            }
++            // The host's document arrived: it becomes the collaborative one.
++            (Some(initial), None) if id != initial => {
++                self.document = Some(id);
++                let mirror = Mirror::seed(&session.doc);
++                let seed = mirror.state();
++                self.page.post("opened", &[("seed", &seed), ("sv", &mirror.state_vector())]);
++                mirror.last_rev.set(session.rev());
++                self.mirror = Some(mirror);
++            }
++            (Some(_), None) => return requests,
++            // Another document was opened in the editor (File › New or Open): not shared.
++            (Some(_), Some(document)) if id != document => {
++                self.stopped = true;
++                self.mirror = None;
++                self.page.post("stopped", &[]);
++                return requests;
++            }
++            _ => {}
++        }
++        let Some(mirror) = self.mirror.as_mut() else { return requests };
++        for message in self.page.take() {
++            match message {
++                Inbound::Remote(bytes) => {
++                    // An update that arrived before one it depends on: ask the server again.
++                    let kind = if mirror.integrate(session, &bytes) { "missing" } else { "state" };
++                    self.page.post(kind, &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Replace(bytes) => {
++                    let mut replaced = Mirror::from_state(&bytes);
++                    replaced.rebuild(session, true);
++                    *mirror = replaced;
++                    self.page.post("state", &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Save => requests.save = true,
++            }
++        }
++        if let Some(undo) = session.collab_undo.take() {
++            mirror.undo(session, undo);
++        }
++        if session.rev() != mirror.last_rev.get() {
++            mirror.capture(session);
++        }
++        for update in mirror.outgoing.borrow_mut().drain(..) {
++            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
++        }
++        requests
++    }
++}
++
++struct Mirror {
++    doc: Doc,
++    order: ArrayRef,
++    blocks: MapRef,
++    meta: MapRef,
++    media: MapRef,
++    /// The body as last written to (or read from) Yrs, and each block's id.
++    body: Vec<Arc<Block>>,
++    ids: Vec<Arc<str>>,
++    /// The document without its body, as last synchronized, and each field's JSON.
++    skeleton: Document,
++    meta_json: BTreeMap<String, String>,
++    last_rev: std::cell::Cell<u64>,
++    /// Updates made here (edits, undo) for the page to send.
++    outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
++    /// Blocks changed by remote updates or undo since the last rebuild.
++    touched: Rc<RefCell<Touched>>,
++    undo: UndoManager,
++}
++
++#[derive(Default)]
++struct Touched {
++    blocks: BTreeSet<Arc<str>>,
++    order: bool,
++    meta: bool,
++    media: bool,
++}
++
++fn new_doc() -> Doc {
++    Doc::with_options(Options { offset_kind: OffsetKind::Bytes, ..Options::default() })
++}
++
++fn props_attrs(props: &CharProps) -> Attrs {
++    let mut attrs = Attrs::new();
++    attrs.insert("r".into(), Any::String(serde_json::to_string(props).unwrap_or_else(|_| "{}".into()).into()));
++    attrs
++}
++
++fn object_embed(object: &InlineObject) -> Any {
++    let json = serde_json::to_string(object).unwrap_or_default();
++    Any::Map(Arc::new(HashMap::from([("o".to_string(), Any::String(json.into()))])))
++}
++
++fn para_meta(p: &Paragraph) -> String {
++    json!({"props": p.props, "mark": p.mark, "section": p.section}).to_string()
++}
++
++/// Every byte range of a paragraph with its formatting.
++fn ranges(p: &Paragraph) -> Vec<(usize, usize, &CharProps)> {
++    let mut start = 0;
++    p.runs
++        .iter()
++        .map(|run| {
++            let range = (start, start + run.len, &run.props);
++            start += run.len;
++            range
++        })
++        .collect()
++}
++
++fn props_at<'a>(ranges: &[(usize, usize, &'a CharProps)], at: usize) -> Option<&'a CharProps> {
++    ranges.iter().find(|(start, end, _)| *start <= at && at < *end).map(|(_, _, props)| *props)
++}
++
++impl Mirror {
++    fn empty() -> Self {
++        let doc = new_doc();
++        let order = doc.get_or_insert_array("order");
++        let blocks = doc.get_or_insert_map("blocks");
++        let meta = doc.get_or_insert_map("meta");
++        let media = doc.get_or_insert_map("media");
++        let outgoing: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
++        let sent = outgoing.clone();
++        let _ = doc.observe_update_v1("santolv-out", move |txn, event| {
++            if !matches!(txn.origin(), Some(origin) if origin.as_ref() == REMOTE.as_bytes()) {
++                sent.borrow_mut().push(event.update.clone());
++            }
++        });
++        let touched: Rc<RefCell<Touched>> = Rc::default();
++        for (root, field) in [("blocks", 0u8), ("order", 1), ("meta", 2), ("media", 3)] {
++            let touched = touched.clone();
++            let observer = move |txn: &TransactionMut, events: &santolv_office_collab::yrs::types::Events| {
++                // The editor already has its own edits; everything else must reach it.
++                if matches!(txn.origin(), Some(origin) if origin.as_ref() == LOCAL.as_bytes()) {
++                    return;
++                }
++                let mut touched = touched.borrow_mut();
++                match field {
++                    0 => {
++                        for event in events.iter() {
++                            if let Some(PathSegment::Key(key)) = event.path().front() {
++                                touched.blocks.insert(key.clone());
++                            } else if let Event::Map(map) = event {
++                                touched.blocks.extend(map.keys(txn).keys().cloned());
++                            }
++                        }
++                    }
++                    1 => touched.order = true,
++                    2 => touched.meta = true,
++                    _ => touched.media = true,
++                }
++            };
++            match root {
++                "blocks" => blocks.observe_deep(root, observer),
++                "order" => order.observe_deep(root, observer),
++                "meta" => meta.observe_deep(root, observer),
++                _ => media.observe_deep(root, observer),
++            }
++        }
++        let options = UndoOptions {
++            capture_timeout_millis: UNDO_GROUP_MS,
++            tracked_origins: [LOCAL.into()].into_iter().collect(),
++            capture_transaction: None,
++            // The browser has no system clock for std; the page's clock groups typing.
++            timestamp: Arc::new(santolv_office_collab::now_ms),
++            init_undo_stack: Vec::new(),
++            init_redo_stack: Vec::new(),
++        };
++        let mut undo = UndoManager::with_options(options);
++        undo.expand_scope(&doc, &order);
++        undo.expand_scope(&doc, &blocks);
++        undo.expand_scope(&doc, &meta);
++        undo.expand_scope(&doc, &media);
++        Mirror {
++            doc,
++            order,
++            blocks,
++            meta,
++            media,
++            body: Vec::new(),
++            ids: Vec::new(),
++            skeleton: Document::default(),
++            meta_json: BTreeMap::new(),
++            last_rev: std::cell::Cell::new(0),
++            outgoing,
++            touched,
++            undo,
++        }
++    }
++
++    /// The initial state of a document opened from its file.
++    fn seed(doc: &Document) -> Self {
++        let mut mirror = Self::empty();
++        {
++            let mut txn = mirror.doc.transact_mut_with(LOCAL);
++            for (i, block) in doc.body.iter().enumerate() {
++                let id = new_id();
++                mirror.order.insert(&mut txn, i as u32, id.as_ref());
++                write_block(&mirror.blocks, &mut txn, &id, block);
++                mirror.ids.push(id);
++            }
++            mirror.body = doc.body.clone();
++            write_meta(&mirror.meta, &mirror.media, &mut mirror.skeleton, &mut mirror.meta_json, &mut txn, doc);
++        }
++        // The seed is not an undo step, and it is sent as the seed, not as an edit.
++        mirror.undo.clear_all();
++        mirror.outgoing.borrow_mut().clear();
++        mirror
++    }
++
++    /// The server's document (another client seeded it).
++    fn from_state(bytes: &[u8]) -> Self {
++        let mirror = Self::empty();
++        if let Ok(update) = Update::decode_v1(bytes) {
++            let _ = mirror.doc.transact_mut_with(REMOTE).apply_update(update);
++        }
++        mirror
++    }
++
++    fn state(&self) -> Vec<u8> {
++        self.doc.transact().encode_state_as_update_v1(&Default::default())
++    }
++
++    fn state_vector(&self) -> Vec<u8> {
++        self.doc.transact().state_vector().encode_v1()
++    }
++
++    /// Integrate an update from the server and show it.
++    /// Integrate an update from the server and show it. Returns whether updates it depends on are
++    /// still missing.
++    fn integrate(&mut self, session: &mut Session, bytes: &[u8]) -> bool {
++        let Ok(update) = Update::decode_v1(bytes) else { return false };
++        let anchors = self.anchor(session);
++        let missing = {
++            let mut txn = self.doc.transact_mut_with(REMOTE);
++            if txn.apply_update(update).is_err() {
++                return false;
++            }
++            txn.has_missing_updates()
++        };
++        self.rebuild_with(session, anchors, false);
++        missing
++    }
++
++    fn undo(&mut self, session: &mut Session, undo: bool) {
++        let anchors = self.anchor(session);
++        let changed = if undo { self.undo.undo_blocking() } else { self.undo.redo_blocking() };
++        if changed {
++            self.rebuild_with(session, anchors, false);
++        }
++    }
++
++    /// Where the selection is, as positions that follow the text through other people's edits.
++    fn anchor(&self, session: &Session) -> [Option<(Arc<str>, StickyIndex)>; 2] {
++        let txn = self.doc.transact();
++        [&session.sel.anchor, &session.sel.focus].map(|pos| {
++            if pos.story != StoryRef::Body || pos.path.0.len() != 1 {
++                return None;
++            }
++            let id = self.ids.get(pos.path.0[0] as usize)?.clone();
++            let text = self.text(&txn, &id)?;
++            let sticky = text.sticky_index(&txn, pos.off as u32, Assoc::After)?;
++            Some((id, sticky))
++        })
++    }
++
++    fn text<T: ReadTxn>(&self, txn: &T, id: &str) -> Option<TextRef> {
++        match self.blocks.get(txn, id)? {
++            Out::YMap(block) => match block.get(txn, "x")? {
++                Out::YText(text) => Some(text),
++                _ => None,
++            },
++            _ => None,
++        }
++    }
++
++    fn rebuild(&mut self, session: &mut Session, everything: bool) {
++        let anchors = self.anchor(session);
++        self.rebuild_with(session, anchors, everything);
++    }
++
++    /// Put what remote updates (or undo) changed into the session's document.
++    fn rebuild_with(&mut self, session: &mut Session, anchors: [Option<(Arc<str>, StickyIndex)>; 2], everything: bool) {
++        let touched = std::mem::take(&mut *self.touched.borrow_mut());
++        if !everything && touched.blocks.is_empty() && !touched.order && !touched.meta && !touched.media {
++            return;
++        }
++        let txn = self.doc.transact();
++        let ids: Vec<Arc<str>> = self
++            .order
++            .iter(&txn)
++            .filter_map(|v| match v {
++                Out::Any(Any::String(id)) => Some(id),
++                _ => None,
++            })
++            .collect();
++        let known: HashMap<&str, &Arc<Block>> = self.ids.iter().map(|id| id.as_ref()).zip(self.body.iter()).collect();
++        let mut body = Vec::with_capacity(ids.len());
++        for id in &ids {
++            let block = match known.get(id.as_ref()) {
++                Some(block) if !everything && !touched.blocks.contains(id) => (*block).clone(),
++                _ => match read_block(&self.blocks, &txn, id) {
++                    Some(block) => Arc::new(block),
++                    None => continue,
++                },
++            };
++            body.push(block);
++        }
++        let mut doc = session.doc.clone();
++        if everything || touched.meta {
++            let mut values = BTreeMap::new();
++            for (key, value) in self.meta.iter(&txn) {
++                if let Out::Any(Any::String(json)) = value {
++                    values.insert(key.to_string(), json.to_string());
++                }
++            }
++            if let Some(patched) = patch_meta(&doc, &values) {
++                doc = patched;
++            }
++            self.meta_json = values;
++        }
++        if everything || touched.media {
++            let mut media = BTreeMap::new();
++            for (key, value) in self.media.iter(&txn) {
++                if let Out::Any(Any::Buffer(bytes)) = value {
++                    let keep = doc.media.get(key).filter(|old| old.as_slice() == bytes.as_ref()).cloned();
++                    media.insert(key.to_string(), keep.unwrap_or_else(|| Arc::new(bytes.to_vec())));
++                }
++            }
++            doc.media = media;
++        }
++        if body.is_empty() {
++            body.push(Arc::new(Block::Para(Paragraph::new())));
++        }
++        doc.body = body.clone();
++        // The selection follows its text; positions elsewhere stay where they were, kept valid.
++        let positions: Vec<Option<Pos>> = anchors
++            .iter()
++            .map(|anchor| {
++                let (id, sticky) = anchor.as_ref()?;
++                let index = ids.iter().position(|other| other == id)?;
++                let offset = sticky.get_offset(&txn)?.index as usize;
++                let len = doc.body.get(index)?.as_para().map(|p| p.text.len()).unwrap_or(0);
++                let mut off = offset.min(len);
++                if let Some(p) = doc.body.get(index).and_then(|b| b.as_para()) {
++                    while !p.text.is_char_boundary(off) {
++                        off -= 1;
++                    }
++                }
++                Some(Pos::body(index, off))
++            })
++            .collect();
++        drop(txn);
++        let last = doc.body.len().saturating_sub(1);
++        let fix = |pos: &Pos, kept: Option<Pos>| -> Pos {
++            if let Some(kept) = kept {
++                return kept;
++            }
++            if pos.story == StoryRef::Body && pos.path.0.first().is_some_and(|b| *b as usize > last) {
++                return Pos::body(last, 0);
++            }
++            pos.clone()
++        };
++        session.sel.anchor = fix(&session.sel.anchor, positions[0].clone());
++        session.sel.focus = fix(&session.sel.focus, positions[1].clone());
++        session.doc = doc;
++        session.touch();
++        self.ids = ids;
++        self.body = body;
++        self.skeleton = skeleton(&session.doc);
++        self.last_rev.set(session.rev());
++    }
++
++    /// Write this frame's local edits into Yrs.
++    fn capture(&mut self, session: &Session) {
++        let new = &session.doc.body;
++        let old = &self.body;
++        let prefix = old.iter().zip(new.iter()).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
++        let max_suffix = old.len().min(new.len()) - prefix;
++        let suffix = old.iter().rev().zip(new.iter().rev()).take(max_suffix).take_while(|(a, b)| Arc::ptr_eq(a, b)).count();
++        let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
++        let paired = (old_end - prefix).min(new_end - prefix);
++        let mut ids = self.ids.clone();
++        {
++            let mut txn = self.doc.transact_mut_with(LOCAL);
++            for k in 0..paired {
++                let i = prefix + k;
++                update_block(&self.blocks, &mut txn, &ids[i], &old[i], &new[i]);
++            }
++            if new_end - prefix > paired {
++                for (k, block) in new[prefix + paired..new_end].iter().enumerate() {
++                    let at = prefix + paired + k;
++                    let id = new_id();
++                    self.order.insert(&mut txn, at as u32, id.as_ref());
++                    write_block(&self.blocks, &mut txn, &id, block);
++                    ids.insert(at, id);
++                }
++            } else if old_end - prefix > paired {
++                let at = prefix + paired;
++                let gone = old_end - prefix - paired;
++                self.order.remove_range(&mut txn, at as u32, gone as u32);
++                for id in ids.drain(at..at + gone) {
++                    self.blocks.remove(&mut txn, &id);
++                }
++            }
++            write_meta(&self.meta, &self.media, &mut self.skeleton, &mut self.meta_json, &mut txn, &session.doc);
++        }
++        self.ids = ids;
++        self.body = new.clone();
++        self.last_rev.set(session.rev());
++    }
++
++}
++
++/// The rest of the document: fields that changed are written whole (last writer wins), and
++/// pictures by key.
++fn write_meta(
++    meta: &MapRef,
++    media: &MapRef,
++    last: &mut Document,
++    meta_json: &mut BTreeMap<String, String>,
++    txn: &mut TransactionMut,
++    doc: &Document,
++) {
++        let skeleton = skeleton(doc);
++        if meta_json.is_empty() || !skeleton.same_content(last) {
++            if let Ok(Value::Object(fields)) = serde_json::to_value(&skeleton) {
++                for (key, value) in fields {
++                    if key == "body" || key == "media" {
++                        continue;
++                    }
++                    let json = value.to_string();
++                    if meta_json.get(&key) != Some(&json) {
++                        meta.insert(txn, key.as_str(), Any::String(json.as_str().into()));
++                        meta_json.insert(key, json);
++                    }
++                }
++            }
++            *last = skeleton;
++        }
++        for (key, bytes) in &doc.media {
++            let same = matches!(media.get(txn, key), Some(Out::Any(Any::Buffer(old))) if old.as_ref() == bytes.as_slice());
++            if !same {
++                media.insert(txn, key.as_str(), Any::Buffer(bytes.as_slice().into()));
++            }
++        }
++        let gone: Vec<String> = media.keys(txn).filter(|key| !doc.media.contains_key(*key)).map(str::to_owned).collect();
++        for key in gone {
++            media.remove(txn, &key);
++        }
++    }
++
++/// The document without its body and pictures (those are mirrored separately).
++fn skeleton(doc: &Document) -> Document {
++    let mut skeleton = doc.clone();
++    skeleton.body = Vec::new();
++    skeleton.media = BTreeMap::new();
++    skeleton
++}
++
++/// The document with the fields Yrs holds put back in, or `None` when none would change.
++fn patch_meta(doc: &Document, values: &BTreeMap<String, String>) -> Option<Document> {
++    let mut current = match serde_json::to_value(skeleton(doc)).ok()? {
++        Value::Object(fields) => fields,
++        _ => return None,
++    };
++    let mut changed = false;
++    for (key, json) in values {
++        let Ok(value) = serde_json::from_str::<Value>(json) else { continue };
++        if current.get(key) != Some(&value) {
++            current.insert(key.clone(), value);
++            changed = true;
++        }
++    }
++    if !changed {
++        return None;
++    }
++    let mut patched: Document = serde_json::from_value(Value::Object(current)).ok()?;
++    patched.body = doc.body.clone();
++    patched.media = doc.media.clone();
++    Some(patched)
++}
++
++fn new_id() -> Arc<str> {
++    santolv_office_collab::random_id().into()
++}
++
++fn write_block(blocks: &MapRef, txn: &mut TransactionMut, id: &str, block: &Block) {
++    let map = blocks.insert(txn, id, MapPrelim::default());
++    match block {
++        Block::Para(p) => {
++            map.insert(txn, "k", "p");
++            map.insert(txn, "p", para_meta(p));
++            let text = map.insert(txn, "x", TextPrelim::new(""));
++            insert_span(&text, txn, p, 0, p.text.len(), 0);
++        }
++        Block::Table(t) => {
++            map.insert(txn, "k", "t");
++            map.insert(txn, "t", serde_json::to_string(t).unwrap_or_default());
++        }
++    }
++}
++
++/// Insert `p.text[from..to]` with its formatting and objects at `at` of `text`.
++fn insert_span(text: &TextRef, txn: &mut TransactionMut, p: &Paragraph, from: usize, to: usize, at: u32) {
++    let objects_before = p.text[..from].chars().filter(|c| *c == OBJ).count();
++    let mut objects = p.objects.iter().skip(objects_before);
++    let mut index = at;
++    for (start, end, props) in ranges(p) {
++        let (s, e) = (start.max(from), end.min(to));
++        if s >= e {
++            continue;
++        }
++        let attrs = props_attrs(props);
++        let mut chunk_start = s;
++        for (i, c) in p.text[s..e].char_indices() {
++            if c == OBJ {
++                let i = s + i;
++                if i > chunk_start {
++                    text.insert_with_attributes(txn, index, &p.text[chunk_start..i], attrs.clone());
++                    index += (i - chunk_start) as u32;
++                }
++                let embed = objects.next().map(object_embed).unwrap_or(Any::Null);
++                text.insert_embed_with_attributes(txn, index, embed, attrs.clone());
++                index += OBJ.len_utf8() as u32;
++                chunk_start = i + OBJ.len_utf8();
++            }
++        }
++        if e > chunk_start {
++            text.insert_with_attributes(txn, index, &p.text[chunk_start..e], attrs);
++            index += (e - chunk_start) as u32;
++        }
++    }
++}
++
++fn update_block(blocks: &MapRef, txn: &mut TransactionMut, id: &str, old: &Block, new: &Block) {
++    let (Block::Para(old), Block::Para(new)) = (old, new) else {
++        if !matches!((old, new), (Block::Table(a), Block::Table(b)) if serde_json::to_string(a).ok() == serde_json::to_string(b).ok()) {
++            write_block(blocks, txn, id, new);
++        }
++        return;
++    };
++    let Some(Out::YMap(map)) = blocks.get(txn, id) else {
++        write_block(blocks, txn, id, &Block::Para(new.clone()));
++        return;
++    };
++    let Some(Out::YText(text)) = map.get(txn, "x") else {
++        write_block(blocks, txn, id, &Block::Para(new.clone()));
++        return;
++    };
++    let meta = para_meta(new);
++    if para_meta(old) != meta {
++        map.insert(txn, "p", meta);
++    }
++    // Text: one splice. Objects inside it come with it.
++    let (start, removed, inserted) = santolv_office_collab::splice(&old.text, &new.text).unwrap_or((old.text.len(), 0, ""));
++    if removed > 0 {
++        text.remove_range(txn, start as u32, removed as u32);
++    }
++    if !inserted.is_empty() {
++        insert_span(&text, txn, new, start, start + inserted.len(), start as u32);
++    }
++    // Formatting and objects outside the splice: compare old and new byte by byte (mapped).
++    let shift = new.text.len() as isize - old.text.len() as isize;
++    let (old_ranges, new_ranges) = (ranges(old), ranges(new));
++    let region = |a: usize, b: usize, mapped: &dyn Fn(usize) -> usize, txn: &mut TransactionMut| {
++        let mut at = a;
++        while at < b {
++            let props = props_at(&new_ranges, at);
++            let old_props = props_at(&old_ranges, mapped(at));
++            let mut end = at + new.text[at..].chars().next().map(char::len_utf8).unwrap_or(1);
++            while end < b && props_at(&new_ranges, end) == props && props_at(&old_ranges, mapped(end)) == old_props {
++                end += new.text[end..].chars().next().map(char::len_utf8).unwrap_or(1);
++            }
++            if props != old_props
++                && let Some(props) = props
++            {
++                text.format(txn, at as u32, (end - at) as u32, props_attrs(props));
++            }
++            at = end;
++        }
++    };
++    region(0, start, &|o| o, txn);
++    let tail = start + inserted.len();
++    region(tail, new.text.len(), &|o| (o as isize - shift) as usize, txn);
++    // Objects that changed in place (a resized picture): replace the embed.
++    let old_objects: Vec<(usize, &InlineObject)> = old.objects_with_offsets().collect();
++    for (k, (off, object)) in new.objects_with_offsets().enumerate() {
++        if off >= start && off < tail {
++            continue;
++        }
++        let old_off = if off < start { off } else { (off as isize - shift) as usize };
++        let before = old_objects.iter().find(|(o, _)| *o == old_off).map(|(_, obj)| *obj);
++        if before != Some(object) {
++            let props = props_at(&new_ranges, off).cloned().unwrap_or_default();
++            text.remove_range(txn, off as u32, OBJ.len_utf8() as u32);
++            text.insert_embed_with_attributes(txn, off as u32, object_embed(object), props_attrs(&props));
++        }
++        let _ = k;
++    }
++}
++
++fn read_block<T: ReadTxn>(blocks: &MapRef, txn: &T, id: &str) -> Option<Block> {
++    let Out::YMap(map) = blocks.get(txn, id)? else { return None };
++    match map.get(txn, "k")? {
++        Out::Any(Any::String(kind)) if kind.as_ref() == "t" => match map.get(txn, "t")? {
++            Out::Any(Any::String(json)) => serde_json::from_str(&json).ok().map(Block::Table),
++            _ => None,
++        },
++        _ => {
++            let mut p = Paragraph::new();
++            if let Some(Out::Any(Any::String(meta))) = map.get(txn, "p")
++                && let Ok(meta) = serde_json::from_str::<Value>(&meta)
++            {
++                if let Some(v) = meta.get("props").cloned().and_then(|v| serde_json::from_value(v).ok()) {
++                    p.props = v;
++                }
++                if let Some(v) = meta.get("mark").cloned().and_then(|v| serde_json::from_value(v).ok()) {
++                    p.mark = v;
++                }
++                p.section = meta.get("section").cloned().and_then(|v| serde_json::from_value(v).ok());
++            }
++            if let Some(Out::YText(text)) = map.get(txn, "x") {
++                for Diff { insert, attributes, .. } in text.diff(txn, YChange::identity) {
++                    let props: CharProps = attributes
++                        .as_ref()
++                        .and_then(|a| a.get("r"))
++                        .and_then(|v| match v {
++                            Any::String(json) => serde_json::from_str(json).ok(),
++                            _ => None,
++                        })
++                        .unwrap_or_default();
++                    let (piece, object) = match insert {
++                        Out::Any(Any::String(s)) => (s.to_string(), None),
++                        Out::Any(Any::Map(map)) => {
++                            let object = map.get("o").and_then(|v| match v {
++                                Any::String(json) => serde_json::from_str::<InlineObject>(json).ok(),
++                                _ => None,
++                            });
++                            (OBJ.to_string(), object)
++                        }
++                        _ => continue,
++                    };
++                    if piece == OBJ.to_string() {
++                        match object {
++                            Some(object) => p.objects.push(object),
++                            None => continue,
++                        }
++                    }
++                    p.text.push_str(&piece);
++                    p.runs.push(Run { len: piece.len(), props });
++                }
++            }
++            p.normalize();
++            Some(Block::Para(p))
++        }
++    }
++}
++
++#[allow(dead_code)]
++fn text_of<T: ReadTxn>(text: &TextRef, txn: &T) -> String {
++    text.get_string(txn)
++}
++
++#[allow(dead_code)]
++fn indexed<T: IndexedSequence>(_: &T) {}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++mod tests {
++    use super::*;
++    use wordcraft_engine::Selection;
++
++    /// One collaborator: an editor session and its mirror.
++    struct Peer {
++        session: Session,
++        mirror: Mirror,
++    }
++
++    impl Peer {
++        /// The first client: opens the file and seeds the shared document.
++        fn seeding(doc: Document) -> (Self, Vec<u8>) {
++            let mut session = Session::new(doc);
++            session.collaborating = true;
++            let mirror = Mirror::seed(&session.doc);
++            mirror.last_rev.set(session.rev());
++            let seed = mirror.state();
++            (Peer { session, mirror }, seed)
++        }
++        /// Another client: its own copy of the file is replaced by the shared document.
++        fn joining(state: &[u8]) -> Self {
++            let mut session = Session::new(wordcraft_engine::sample::sample_document());
++            session.collaborating = true;
++            let mut mirror = Mirror::from_state(state);
++            mirror.rebuild(&mut session, true);
++            Peer { session, mirror }
++        }
++        fn caret(&mut self, block: usize, off: usize) {
++            self.session.sel = Selection::caret(Pos::body(block, off));
++        }
++        fn run(&mut self, id: &str, params: Value) {
++            self.session.run(id, &params).unwrap();
++            if let Some(undo) = self.session.collab_undo.take() {
++                self.mirror.undo(&mut self.session, undo);
++            }
++            if self.session.rev() != self.mirror.last_rev.get() {
++                self.mirror.capture(&self.session);
++            }
++        }
++        fn outgoing(&self) -> Vec<Vec<u8>> {
++            self.mirror.outgoing.borrow_mut().drain(..).collect()
++        }
++        fn receive(&mut self, updates: &[Vec<u8>]) {
++            for update in updates {
++                assert!(!self.mirror.integrate(&mut self.session, update), "nothing missing");
++            }
++        }
++        fn texts(&self) -> Vec<String> {
++            self.session.doc.body.iter().map(|b| match b.as_ref() {
++                Block::Para(p) => p.text.clone(),
++                Block::Table(t) => serde_json::to_string(t).unwrap(),
++            }).collect()
++        }
++        fn para(&self, block: usize) -> &Paragraph {
++            self.session.doc.body[block].as_para().unwrap()
++        }
++    }
++
++    fn exchange(a: &mut Peer, b: &mut Peer) {
++        let (from_a, from_b) = (a.outgoing(), b.outgoing());
++        b.receive(&from_a);
++        a.receive(&from_b);
++    }
++
++    fn plain(texts: &[&str]) -> Document {
++        let mut doc = wordcraft_engine::sample::sample_document();
++        doc.body = texts.iter().map(|t| Arc::new(Block::Para(Paragraph::with_text(t, CharProps::default())))).collect();
++        doc
++    }
++
++    #[test]
++    fn a_joining_editor_gets_the_whole_document_including_tables_and_formatting() {
++        let (a, seed) = Peer::seeding(wordcraft_engine::sample::sample_document());
++        let b = Peer::joining(&seed);
++        assert_eq!(a.texts(), b.texts());
++        for (x, y) in a.session.doc.body.iter().zip(b.session.doc.body.iter()) {
++            if let (Block::Para(x), Block::Para(y)) = (x.as_ref(), y.as_ref()) {
++                assert_eq!(x.runs, y.runs, "formatting of {:?}", x.text);
++                assert_eq!(x.objects, y.objects);
++                assert_eq!(x.props, y.props);
++            }
++        }
++        assert!(a.session.doc.same_content(&b.session.doc) || a.texts() == b.texts());
++    }
++
++    #[test]
++    fn concurrent_typing_in_one_paragraph_merges_and_the_caret_follows_its_text() {
++        let (mut a, seed) = Peer::seeding(plain(&["Primero", "Segundo"]));
++        let mut b = Peer::joining(&seed);
++        // Both type at once in the same paragraph: A at its start, B at its end.
++        a.caret(0, 0);
++        a.run("text.insert", json!({"text": "Hola "}));
++        b.caret(0, "Primero".len());
++        b.run("text.insert", json!({"text": " mundo"}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.para(0).text, "Hola Primero mundo");
++        // B's caret was after "Primero": A's insertion before it moved it, not left it behind.
++        assert_eq!(b.session.sel.focus, Pos::body(0, "Hola Primero mundo".len()));
++        // A's caret stays after its own text, not after B's.
++        assert_eq!(a.session.sel.focus, Pos::body(0, "Hola ".len()));
++        // Formatting a word while the other types elsewhere.
++        a.session.sel = Selection { anchor: Pos::body(0, 0), focus: Pos::body(0, 4) };
++        a.run("format.bold", json!({}));
++        b.caret(1, 0);
++        b.run("text.insert", json!({"text": "¡"}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.para(0).runs, b.para(0).runs);
++        assert!(b.para(0).runs[0].props.bold.unwrap_or(false), "{:?}", b.para(0).runs);
++        assert_eq!(b.para(1).text, "¡Segundo");
++    }
++
++    #[test]
++    fn paragraphs_split_and_merge_while_others_edit() {
++        let (mut a, seed) = Peer::seeding(plain(&["uno dos", "tres"]));
++        let mut b = Peer::joining(&seed);
++        a.caret(0, 3);
++        a.run("text.newParagraph", json!({}));
++        b.caret(1, 4);
++        b.run("text.insert", json!({"text": " cuatro"}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        // AutoCorrect capitalizes the sentence Enter ended, on both sides alike.
++        assert_eq!(a.texts(), vec!["Uno", " dos", "tres cuatro"]);
++        // Backspace at a paragraph start joins it to the previous one.
++        b.caret(2, 0);
++        b.run("text.backspace", json!({}));
++        a.caret(0, 3);
++        a.run("text.insert", json!({"text": "!"}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.texts(), vec!["Uno!", " dostres cuatro"]);
++    }
++
++    #[test]
++    fn undo_only_takes_back_the_users_own_changes() {
++        let (mut a, seed) = Peer::seeding(plain(&["texto"]));
++        let mut b = Peer::joining(&seed);
++        a.caret(0, 0);
++        a.run("text.insert", json!({"text": "A: "}));
++        b.caret(0, "texto".len());
++        b.run("text.insert", json!({"text": " (B)"}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.para(0).text, "A: texto (B)");
++        a.run("edit.undo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.para(0).text, "texto (B)", "B's text survives A's undo");
++        a.run("edit.redo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(b.para(0).text, "A: texto (B)");
++    }
++
++    #[test]
++    fn offline_edits_and_out_of_order_updates_converge() {
++        let (mut a, seed) = Peer::seeding(plain(&["base"]));
++        let mut b = Peer::joining(&seed);
++        // A edits while B is offline; B edits too; then all updates arrive, A's in reverse order.
++        a.caret(0, 4);
++        a.run("text.insert", json!({"text": " 1"}));
++        a.run("text.insert", json!({"text": " 2"}));
++        let from_a = a.outgoing();
++        b.caret(0, 0);
++        b.run("text.insert", json!({"text": "B "}));
++        let from_b = b.outgoing();
++        a.receive(&from_b);
++        for update in from_a.iter().rev() {
++            b.mirror.integrate(&mut b.session, update);
++        }
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(b.para(0).text, "B base 1 2");
++    }
++}
+diff --git a/apps/wordcraft-web/src/main.rs b/apps/wordcraft-web/src/main.rs
+index 285ce2e..c4e6247 100644
+--- a/apps/wordcraft-web/src/main.rs
++++ b/apps/wordcraft-web/src/main.rs
+@@ -22,6 +22,8 @@ mod save_fallback;
+ 
+ #[cfg(target_arch = "wasm32")]
+ mod api;
++#[cfg(any(target_arch = "wasm32", test))]
++mod collab;
+ #[cfg(target_arch = "wasm32")]
+ mod host;
+ #[cfg(target_arch = "wasm32")]
+diff --git a/apps/wordcraft-web/src/web.rs b/apps/wordcraft-web/src/web.rs
+index b6f765d..ef83e60 100644
+--- a/apps/wordcraft-web/src/web.rs
++++ b/apps/wordcraft-web/src/web.rs
+@@ -105,7 +105,9 @@ pub fn start() {
+                         crate::host::Bridge::set_author(&mut app, &author);
+                         prefs.keep_own_author(&app.session.author, &own);
+                     }
+-                    Ok(Box::new(WebShell { app, inbox, messages, prefs }))
++                    // Santolv Services: in host mode, the document is shared with its other editors.
++                    let collab = app_bridge.as_ref().and_then(|_| crate::collab::Collab::connect(CANVAS_ID, cc.egui_ctx.clone()));
++                    Ok(Box::new(WebShell { app, inbox, messages, prefs, collab }))
+                 }),
+             )
+             .await;
+@@ -140,6 +142,7 @@ struct WebShell {
+     inbox: Inbox,
+     messages: Rc<RefCell<Vec<String>>>,
+     prefs: crate::prefs::PrefsSync,
++    collab: Option<crate::collab::Collab>,
+ }
+ 
+ fn local_storage() -> Option<web_sys::Storage> {
+@@ -161,6 +164,15 @@ impl eframe::App for WebShell {
+             self.app.status(msg);
+         }
+         self.app.logic(ctx);
++        if let Some(collab) = &mut self.collab {
++            self.app.session.collaborating = true;
++            if collab.frame(&mut self.app.session).save {
++                // Autosave: the page asked for the file (it stores it in Drive).
++                if let Err(e) = self.app.run("file.save", serde_json::json!({})) {
++                    log::warn!("autosave: {e}");
++                }
++            }
++        }
+         // Store changed preferences straight away: a reload or closed tab runs no exit code (#2132).
+         if let Some(json) = self.prefs.changed(&self.app) {
+             match local_storage() {
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+index d72beb9..85222aa 100644
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -104,6 +104,11 @@ pub struct Session {
+     /// follows (`cmd::review`). It names its document and selection, so it is shared by the open
+     /// documents and stops counting once either changes.
+     pub(crate) review_style: Option<crate::cmd::review::StyleTarget>,
++    /// Santolv Services: the document is being edited together with others. Undo and redo then
++    /// only take back this user's own changes, which the collaboration layer does.
++    pub collaborating: bool,
++    /// Santolv Services: an undo (`true`) or redo (`false`) the collaboration layer must perform.
++    pub collab_undo: Option<bool>,
+     /// Undo and redo steps. Shared so `run` can snapshot both stacks cheaply (a pointer per
+     /// step) and put them back exactly when a command fails.
+     history: Vec<Arc<Undo>>,
+diff --git a/crates/engine/src/session/documents.rs b/crates/engine/src/session/documents.rs
+index 8c8d5bb..ddc2e39 100644
+--- a/crates/engine/src/session/documents.rs
++++ b/crates/engine/src/session/documents.rs
+@@ -293,6 +293,9 @@ impl Session {
+             others: _,
+             order: _,
+             untitled_count: _,
++            // Santolv Services collaboration: of the session, not of a document or undo step.
++            collaborating: _,
++            collab_undo: _,
+             #[cfg(not(target_arch = "wasm32"))]
+                 recovery: _,
+         } = self;
+diff --git a/crates/engine/src/session/lifecycle.rs b/crates/engine/src/session/lifecycle.rs
+index 0b09db9..e3a942b 100644
+--- a/crates/engine/src/session/lifecycle.rs
++++ b/crates/engine/src/session/lifecycle.rs
+@@ -114,6 +114,8 @@ impl Session {
+             new_header_parts,
+             hf_return,
+             review_style: None,
++            collaborating: false,
++            collab_undo: None,
+             history,
+             undo_evicted,
+             redo,
+diff --git a/crates/engine/src/session/run.rs b/crates/engine/src/session/run.rs
+index 948cdc4..1c8356e 100644
+--- a/crates/engine/src/session/run.rs
++++ b/crates/engine/src/session/run.rs
+@@ -65,6 +65,12 @@ impl Session {
+     /// control channel). Mutating commands are undoable; a failed command leaves the document as
+     /// it was; a panic inside a command becomes an error.
+     pub fn run(&mut self, id: &str, params: &Value) -> Result<Value, CmdError> {
++        // Santolv Services: WordCraft's undo restores a whole-document snapshot, which would also
++        // take back other people's edits; the collaboration layer undoes only this user's.
++        if self.collaborating && matches!(id, "edit.undo" | "edit.redo") {
++            self.collab_undo = Some(id == "edit.undo");
++            return Ok(Value::Null);
++        }
+         if self.md_source.is_some()
+             && let Some(mutates) = self.registry.get(id).map(|spec| spec.mutates)
+         {
+diff --git a/crates/engine/src/session/snapshot.rs b/crates/engine/src/session/snapshot.rs
+index 282d12e..08ff02f 100644
+--- a/crates/engine/src/session/snapshot.rs
++++ b/crates/engine/src/session/snapshot.rs
+@@ -173,6 +173,9 @@ impl Session {
+             widened: _,
+             // Go Back's places, like the caret history: not part of the document.
+             edit_marks: _,
++            // Santolv Services collaboration: of the session, not of a document or undo step.
++            collaborating: _,
++            collab_undo: _,
+             go_back_step: _,
+         } = self;
+         let head = if history.len() + SNAPSHOT_HEAD > MAX_UNDO { history.iter().take(SNAPSHOT_HEAD).cloned().collect() } else { Vec::new() };

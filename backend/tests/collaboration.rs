@@ -725,7 +725,9 @@ async fn malformed_oversized_and_text_frames_are_rejected(pool: PgPool) {
     let mut big = Client::join(&server, node, &owner).await;
     let _ = big
         .socket
-        .send(Message::Binary(vec![0x03; 300 * 1024].into()))
+        .send(Message::Binary(
+            vec![0x03; santolvdrive::collaboration::protocol::MAX_FRAME + 1024].into(),
+        ))
         .await;
     let closed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -950,4 +952,70 @@ async fn load_same_document_and_separate_documents(pool: PgPool) {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
+}
+
+#[sqlx::test]
+async fn the_first_seed_wins_and_sync_recovers_what_a_client_missed(pool: PgPool) {
+    let server = Server::start(pool).await;
+    let owner = server.account("collab-seeder").await;
+    let other = server.account("collab-seeder-2").await;
+    let node = server.file(&owner, "file").await;
+    server.grant(node, &other, 2).await;
+    let mut a = Client::join(&server, node, &owner).await;
+    let mut b = Client::join(&server, node, &other).await;
+    // Both opened the same Drive file and built its initial state independently (different Yrs
+    // clients): only one may become the document, or its text would appear twice.
+    let seed = |client: &Client, text: &str| {
+        let body = client.doc.get_or_insert_text("body");
+        let before = client.doc.transact().state_vector();
+        body.insert(&mut client.doc.transact_mut(), 0, text);
+        client.doc.transact().encode_diff_v1(&before)
+    };
+    let (a_seed, b_seed) = (
+        seed(&a, "Contenido del archivo"),
+        seed(&b, "Contenido del archivo"),
+    );
+    let frame = |op: Uuid, update: &[u8]| {
+        let mut frame = vec![0x06];
+        frame.extend_from_slice(op.as_bytes());
+        frame.extend_from_slice(update);
+        Message::Binary(frame.into())
+    };
+    let (a_op, b_op) = (Uuid::new_v4(), Uuid::new_v4());
+    a.socket.send(frame(a_op, &a_seed)).await.unwrap();
+    let ack = a.expect(0x83).await;
+    assert_eq!(&ack[1..17], a_op.as_bytes());
+    b.socket.send(frame(b_op, &b_seed)).await.unwrap();
+    assert_eq!(next_error(&mut b.socket).await, "already_seeded");
+    // The loser drops its own seed and asks for the document instead.
+    let mut fresh = Client {
+        socket: b.socket,
+        doc: Doc::new(),
+        role: b.role,
+    };
+    let mut sync = vec![0x05];
+    sync.extend(fresh.doc.transact().state_vector().encode_v1());
+    fresh
+        .socket
+        .send(Message::Binary(sync.into()))
+        .await
+        .unwrap();
+    let diff = fresh.expect(0x87).await;
+    fresh.integrate(&diff[1..]);
+    assert_eq!(fresh.text(), "Contenido del archivo");
+    // A gap: an update the client never received is recovered by Sync from its state vector.
+    let edit = a.insert(0, "Nuevo: ");
+    a.send_update(Uuid::new_v4(), &edit).await;
+    a.expect(0x83).await;
+    let mut sync = vec![0x05];
+    sync.extend(fresh.doc.transact().state_vector().encode_v1());
+    fresh
+        .socket
+        .send(Message::Binary(sync.into()))
+        .await
+        .unwrap();
+    let diff = fresh.expect(0x87).await;
+    fresh.integrate(&diff[1..]);
+    assert_eq!(fresh.text(), a.text());
+    assert_eq!(fresh.text(), "Nuevo: Contenido del archivo");
 }

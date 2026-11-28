@@ -251,10 +251,10 @@ index 721ee5c..7040486 100644
  # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
 diff --git a/apps/wordcraft-web/src/collab.rs b/apps/wordcraft-web/src/collab.rs
 new file mode 100644
-index 0000000..5df7b65
+index 0000000..246f683
 --- /dev/null
 +++ b/apps/wordcraft-web/src/collab.rs
-@@ -0,0 +1,924 @@
+@@ -0,0 +1,929 @@
 +//! Real-time collaboration (Santolv Services): a Yrs document that mirrors the open document, kept
 +//! in step with the editor in both directions on every frame.
 +//!
@@ -305,6 +305,9 @@ index 0000000..5df7b65
 +pub struct Requests {
 +    /// Write the document's file now (autosave asked by the page).
 +    pub save: bool,
++    /// Other people's changes (or an undo) changed the document: draw it again now, since this
++    /// frame's drawing was prepared before they arrived.
++    pub repaint: bool,
 +}
 +
 +pub struct Collab {
@@ -318,10 +321,12 @@ index 0000000..5df7b65
 +}
 +
 +impl Collab {
-+    /// Collaboration for a hosted editor page (the canvas carries the suite's client).
-+    pub fn connect(canvas: &str, ctx: egui::Context) -> Option<Self> {
++    /// Collaboration for a hosted editor page (the canvas carries the suite's client). `blank` is
++    /// the document the editor started with: the host's file is the next one, which can open in
++    /// the very first frame.
++    pub fn connect(canvas: &str, ctx: egui::Context, blank: u64) -> Option<Self> {
 +        let page = Page::connect("wordcraft", canvas, move || ctx.request_repaint())?;
-+        Some(Self { page, document: None, initial: None, mirror: None, stopped: false })
++        Some(Self { page, document: None, initial: Some(blank), mirror: None, stopped: false })
 +    }
 +
 +    /// Exchange this frame's changes with the page.
@@ -332,10 +337,7 @@ index 0000000..5df7b65
 +        }
 +        let id = session.document_id();
 +        match (self.initial, self.document) {
-+            (None, _) => {
-+                self.initial = Some(id);
-+                return requests;
-+            }
++            (None, _) => return requests,
 +            // The host's document arrived: it becomes the collaborative one.
 +            (Some(initial), None) if id != initial => {
 +                self.document = Some(id);
@@ -356,7 +358,9 @@ index 0000000..5df7b65
 +            _ => {}
 +        }
 +        let Some(mirror) = self.mirror.as_mut() else { return requests };
-+        for message in self.page.take() {
++        let messages = self.page.take();
++        requests.repaint = !messages.is_empty();
++        for message in messages {
 +            match message {
 +                Inbound::Remote(bytes) => {
 +                    // An update that arrived before one it depends on: ask the server again.
@@ -373,6 +377,7 @@ index 0000000..5df7b65
 +            }
 +        }
 +        if let Some(undo) = session.collab_undo.take() {
++            requests.repaint = true;
 +            mirror.undo(session, undo);
 +        }
 +        if session.rev() != mirror.last_rev.get() {
@@ -1193,7 +1198,7 @@ index 285ce2e..c4e6247 100644
  mod host;
  #[cfg(target_arch = "wasm32")]
 diff --git a/apps/wordcraft-web/src/web.rs b/apps/wordcraft-web/src/web.rs
-index b6f765d..ef83e60 100644
+index b6f765d..5de15e2 100644
 --- a/apps/wordcraft-web/src/web.rs
 +++ b/apps/wordcraft-web/src/web.rs
 @@ -105,7 +105,9 @@ pub fn start() {
@@ -1202,7 +1207,7 @@ index b6f765d..ef83e60 100644
                      }
 -                    Ok(Box::new(WebShell { app, inbox, messages, prefs }))
 +                    // Santolv Services: in host mode, the document is shared with its other editors.
-+                    let collab = app_bridge.as_ref().and_then(|_| crate::collab::Collab::connect(CANVAS_ID, cc.egui_ctx.clone()));
++                    let collab = app_bridge.as_ref().and_then(|_| crate::collab::Collab::connect(CANVAS_ID, cc.egui_ctx.clone(), app.session.document_id()));
 +                    Ok(Box::new(WebShell { app, inbox, messages, prefs, collab }))
                  }),
              )
@@ -1215,13 +1220,17 @@ index b6f765d..ef83e60 100644
  }
  
  fn local_storage() -> Option<web_sys::Storage> {
-@@ -161,6 +164,15 @@ impl eframe::App for WebShell {
+@@ -161,6 +164,19 @@ impl eframe::App for WebShell {
              self.app.status(msg);
          }
          self.app.logic(ctx);
 +        if let Some(collab) = &mut self.collab {
 +            self.app.session.collaborating = true;
-+            if collab.frame(&mut self.app.session).save {
++            let requests = collab.frame(&mut self.app.session);
++            if requests.repaint {
++                ctx.request_repaint();
++            }
++            if requests.save {
 +                // Autosave: the page asked for the file (it stores it in Drive).
 +                if let Err(e) = self.app.run("file.save", serde_json::json!({})) {
 +                    log::warn!("autosave: {e}");

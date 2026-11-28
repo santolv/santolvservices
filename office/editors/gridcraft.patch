@@ -1,0 +1,937 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 92451aa..26ba6ee 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -225,6 +225,15 @@ dependencies = [
+  "x11rb",
+ ]
+ 
++[[package]]
++name = "arc-swap"
++version = "1.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "arrayref"
+ version = "0.3.9"
+@@ -1121,6 +1130,20 @@ version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+ 
++[[package]]
++name = "dashmap"
++version = "6.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
++dependencies = [
++ "cfg-if",
++ "crossbeam-utils",
++ "hashbrown 0.14.5",
++ "lock_api",
++ "once_cell",
++ "parking_lot_core",
++]
++
+ [[package]]
+ name = "der"
+ version = "0.7.10"
+@@ -1586,6 +1609,9 @@ name = "fastrand"
+ version = "2.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++dependencies = [
++ "getrandom 0.4.3",
++]
+ 
+ [[package]]
+ name = "fax"
+@@ -2225,11 +2251,14 @@ dependencies = [
+  "craft-web-host",
+  "eframe",
+  "egui",
++ "gridcraft-core",
+  "gridcraft-engine",
++ "gridcraft-model",
+  "gridcraft-ui-egui",
+  "js-sys",
+  "log",
+  "rfd",
++ "santolv-office-collab",
+  "serde_json",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
+@@ -2305,6 +2334,12 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "hashbrown"
++version = "0.14.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.15.5"
+@@ -4537,6 +4572,16 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
++[[package]]
++name = "santolv-office-collab"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "wasm-bindgen",
++ "web-sys",
++ "yrs",
++]
++
+ [[package]]
+ name = "schannel"
+ version = "0.1.29"
+@@ -4991,6 +5036,15 @@ dependencies = [
+  "version_check",
+ ]
+ 
++[[package]]
++name = "smallstr"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
++dependencies = [
++ "smallvec",
++]
++
+ [[package]]
+ name = "smallvec"
+ version = "1.16.2"
+@@ -6739,6 +6793,24 @@ dependencies = [
+  "synstructure",
+ ]
+ 
++[[package]]
++name = "yrs"
++version = "0.28.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
++dependencies = [
++ "arc-swap",
++ "async-lock",
++ "async-trait",
++ "dashmap",
++ "fastrand",
++ "serde",
++ "serde_json",
++ "smallstr",
++ "smallvec",
++ "thiserror 2.0.21",
++]
++
+ [[package]]
+ name = "zbus"
+ version = "5.19.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index f244db5..0418acf 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/*", "apps/*", "xtask"]
++members = ["crates/*", "apps/*", "xtask", "santolv/collab"]
+ default-members = ["crates/*", "apps/gridcraft", "apps/gridcraft-cli", "xtask"]
+ 
+ [workspace.package]
+diff --git a/apps/gridcraft-web/Cargo.toml b/apps/gridcraft-web/Cargo.toml
+index 09c6d7e..736f24a 100644
+--- a/apps/gridcraft-web/Cargo.toml
++++ b/apps/gridcraft-web/Cargo.toml
+@@ -23,6 +23,10 @@ craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "fd5e2
+ egui = { workspace = true }
+ log = { workspace = true }
+ serde_json = { workspace = true }
++gridcraft-model = { workspace = true }
++gridcraft-core = { workspace = true }
++# Santolv Services: real-time collaboration (Yrs) with the suite client.
++santolv-office-collab = { path = "../../santolv/collab" }
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+ eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
+diff --git a/apps/gridcraft-web/src/collab.rs b/apps/gridcraft-web/src/collab.rs
+new file mode 100644
+index 0000000..81a89b6
+--- /dev/null
++++ b/apps/gridcraft-web/src/collab.rs
+@@ -0,0 +1,654 @@
++//! Real-time collaboration (Santolv Services): a Yrs document mirroring the open workbook's
++//! inputs, kept in step with the engine in both directions on every frame.
++//!
++//! Only what people type is shared: constants, formulas, styles, sheet and workbook settings.
++//! Formula results are not: every editor recalculates them from the same inputs (as the engine
++//! does after any edit), so a change never travels twice and no two results can conflict.
++//!
++//! - Local edits: after a command (`DocState::revision` moved), the sheets that changed (by
++//!   pointer: unchanged sheets keep their `Arc`) are compared cell by cell with the engine's own
++//!   `CellStore::diff`, and only the changed cells are written to Yrs.
++//! - Remote edits: the update is integrated and only the cells it touched are written into a copy
++//!   of the workbook, which the engine recalculates incrementally (`Session::collab_replace`).
++//! - Undo/redo: the engine's undo puts back a snapshot of the whole workbook, which would remove
++//!   other people's work; while collaborating, a Yrs `UndoManager` takes back only this user's.
++//!
++//! Layout: `order` (array of sheet ids), `sheets` (map id → map with `p`: the sheet without its
++//! cells, as JSON, and `c`: map `row,col` → the cell's input as JSON) and `book` (map: the workbook
++//! without its sheets, by field, as JSON). Sheet ids are this layer's own: the engine's `SheetUid`
++//! is per process.
++
++use std::cell::{Cell as Flag, RefCell};
++use std::collections::{BTreeMap, BTreeSet, HashMap};
++use std::rc::Rc;
++use std::sync::Arc;
++
++use gridcraft_engine::Session;
++use gridcraft_core::{CellRef, Value};
++use gridcraft_model::{Cell, CellStore, Sheet, Workbook};
++use santolv_office_collab::yrs::types::{Event, Events, PathSegment};
++use santolv_office_collab::yrs::undo::Options as UndoOptions;
++use santolv_office_collab::yrs::updates::decoder::Decode;
++use santolv_office_collab::yrs::updates::encoder::Encode;
++use santolv_office_collab::yrs::{
++    Any, Array, ArrayRef, DeepObservable, Doc, Map, MapPrelim, MapRef, Out, ReadTxn, Transact, TransactionMut, UndoManager, Update,
++};
++use santolv_office_collab::{Inbound, LOCAL, Page};
++use serde_json::Value as Json;
++
++const REMOTE: &str = "santolv-remote";
++const UNDO_GROUP_MS: u64 = 600;
++
++#[derive(Default)]
++pub struct Requests {
++    pub save: bool,
++    /// Other people's changes (or an undo) changed the document: draw it again now, since this
++    /// frame's drawing was prepared before they arrived.
++    pub repaint: bool,
++}
++
++pub struct Collab {
++    page: Page,
++    initial: Option<u64>,
++    document: Option<u64>,
++    mirror: Option<Mirror>,
++    stopped: bool,
++}
++
++impl Collab {
++    /// `blank` is the workbook the editor started with (its `uid`): the host's file is the next
++    /// one, which can open in the very first frame.
++    pub fn connect(canvas: &str, ctx: egui::Context, blank: Option<u64>) -> Option<Self> {
++        let page = Page::connect("gridcraft", canvas, move || ctx.request_repaint())?;
++        log::info!("santolv collaboration: ready (blank workbook {blank:?})");
++        Some(Self { page, initial: Some(blank.unwrap_or(0)), document: None, mirror: None, stopped: false })
++    }
++
++    pub fn frame(&mut self, session: &mut Session) -> Requests {
++        let mut requests = Requests::default();
++        if self.stopped {
++            return requests;
++        }
++        let Ok(doc) = session.doc() else { return requests };
++        let id = doc.uid;
++        match (self.initial, self.document) {
++            (None, _) => return requests,
++            (Some(initial), None) if id != initial => {
++                log::info!("santolv collaboration: workbook {id} opened by the host");
++                self.document = Some(id);
++                let mirror = Mirror::seed(&doc.wb);
++                mirror.last_revision.set(doc.revision);
++                self.page.post("opened", &[("seed", &mirror.state()), ("sv", &mirror.state_vector())]);
++                self.mirror = Some(mirror);
++            }
++            (Some(_), None) => return requests,
++            // Another workbook is active (opened or switched to): only the host's is shared.
++            (Some(_), Some(document)) if id != document => return requests,
++            _ => {}
++        }
++        let Some(mirror) = self.mirror.as_mut() else { return requests };
++        let messages = self.page.take();
++        requests.repaint = !messages.is_empty();
++        for message in messages {
++            match message {
++                Inbound::Remote(bytes) => {
++                    let kind = if mirror.integrate(session, &bytes) { "missing" } else { "state" };
++                    self.page.post(kind, &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Replace(bytes) => {
++                    let mut replaced = Mirror::from_state(&bytes);
++                    replaced.rebuild(session, true);
++                    *mirror = replaced;
++                    self.page.post("state", &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Save => requests.save = true,
++            }
++        }
++        if let Some(undo) = session.collab_undo.take() {
++            requests.repaint = true;
++            mirror.undo(session, undo);
++        }
++        if session.doc().is_ok_and(|d| d.revision != mirror.last_revision.get()) {
++            mirror.capture(session);
++        }
++        for update in mirror.outgoing.borrow_mut().drain(..) {
++            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
++        }
++        let _ = self.stopped;
++        requests
++    }
++}
++
++#[derive(Default)]
++struct Touched {
++    /// Sheets whose settings changed or that arrived whole.
++    sheets: BTreeSet<Arc<str>>,
++    /// Cells changed in sheets otherwise unchanged.
++    cells: BTreeMap<Arc<str>, BTreeSet<Arc<str>>>,
++    order: bool,
++    book: bool,
++}
++
++struct Mirror {
++    doc: Doc,
++    order: ArrayRef,
++    sheets: MapRef,
++    book: MapRef,
++    /// The sheets as last written to (or read from) Yrs, their ids and the engine's identities.
++    last: Vec<Arc<Sheet>>,
++    ids: Vec<Arc<str>>,
++    book_json: BTreeMap<String, String>,
++    last_revision: Flag<u64>,
++    outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
++    touched: Rc<RefCell<Touched>>,
++    undo: UndoManager,
++}
++
++/// What a person typed in a cell: a formula keeps no cached result (each editor computes it).
++fn input(cell: &Cell) -> String {
++    let mut shared = cell.clone();
++    if shared.formula.is_some() || shared.py.is_some() {
++        shared.value = Value::Empty;
++    }
++    serde_json::to_string(&shared).unwrap_or_default()
++}
++
++fn key(c: CellRef) -> String {
++    format!("{},{}", c.row, c.col)
++}
++
++fn parse_key(key: &str) -> Option<CellRef> {
++    let (row, col) = key.split_once(',')?;
++    Some(CellRef::new(row.parse().ok()?, col.parse().ok()?))
++}
++
++/// The sheet without its cells (they are shared one by one).
++fn sheet_props(sheet: &Sheet) -> String {
++    let mut bare = sheet.clone();
++    bare.cells = CellStore::new();
++    bare.spill = Default::default();
++    bare.spill_ranges = Default::default();
++    serde_json::to_string(&bare).unwrap_or_default()
++}
++
++fn book_fields(wb: &Workbook) -> BTreeMap<String, String> {
++    let mut bare = wb.clone();
++    bare.sheets = Vec::new();
++    match serde_json::to_value(&bare) {
++        Ok(Json::Object(fields)) => fields.into_iter().filter(|(k, _)| k != "sheets").map(|(k, v)| (k, v.to_string())).collect(),
++        _ => BTreeMap::new(),
++    }
++}
++
++fn new_id() -> Arc<str> {
++    santolv_office_collab::random_id().into()
++}
++
++impl Mirror {
++    fn empty() -> Self {
++        let doc = Doc::new();
++        let order = doc.get_or_insert_array("order");
++        let sheets = doc.get_or_insert_map("sheets");
++        let book = doc.get_or_insert_map("book");
++        let outgoing: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
++        let sent = outgoing.clone();
++        let _ = doc.observe_update_v1("santolv-out", move |txn, event| {
++            if !matches!(txn.origin(), Some(origin) if origin.as_ref() == REMOTE.as_bytes()) {
++                sent.borrow_mut().push(event.update.clone());
++            }
++        });
++        let touched: Rc<RefCell<Touched>> = Rc::default();
++        {
++            let touched = touched.clone();
++            sheets.observe_deep("sheets", move |txn: &TransactionMut, events: &Events| {
++                if matches!(txn.origin(), Some(origin) if origin.as_ref() == LOCAL.as_bytes()) {
++                    return;
++                }
++                let mut touched = touched.borrow_mut();
++                for event in events.iter() {
++                    let path = event.path();
++                    let mut segments = path.iter();
++                    match (segments.next(), segments.next()) {
++                        // A cell of a sheet.
++                        (Some(PathSegment::Key(id)), Some(PathSegment::Key(field))) if field.as_ref() == "c" => {
++                            if let Event::Map(map) = event {
++                                touched.cells.entry(id.clone()).or_default().extend(map.keys(txn).keys().cloned());
++                            }
++                        }
++                        // A sheet's settings.
++                        (Some(PathSegment::Key(id)), _) => {
++                            touched.sheets.insert(id.clone());
++                        }
++                        // Sheets added or removed.
++                        _ => {
++                            if let Event::Map(map) = event {
++                                touched.sheets.extend(map.keys(txn).keys().cloned());
++                            }
++                        }
++                    }
++                }
++            });
++        }
++        {
++            let touched = touched.clone();
++            order.observe_deep("order", move |txn: &TransactionMut, _: &Events| {
++                if !matches!(txn.origin(), Some(origin) if origin.as_ref() == LOCAL.as_bytes()) {
++                    touched.borrow_mut().order = true;
++                }
++            });
++        }
++        {
++            let touched = touched.clone();
++            book.observe_deep("book", move |txn: &TransactionMut, _: &Events| {
++                if !matches!(txn.origin(), Some(origin) if origin.as_ref() == LOCAL.as_bytes()) {
++                    touched.borrow_mut().book = true;
++                }
++            });
++        }
++        let options = UndoOptions {
++            capture_timeout_millis: UNDO_GROUP_MS,
++            tracked_origins: [LOCAL.into()].into_iter().collect(),
++            capture_transaction: None,
++            timestamp: Arc::new(santolv_office_collab::now_ms),
++            init_undo_stack: Vec::new(),
++            init_redo_stack: Vec::new(),
++        };
++        let mut undo = UndoManager::with_options(options);
++        undo.expand_scope(&doc, &order);
++        undo.expand_scope(&doc, &sheets);
++        undo.expand_scope(&doc, &book);
++        Mirror {
++            doc,
++            order,
++            sheets,
++            book,
++            last: Vec::new(),
++            ids: Vec::new(),
++            book_json: BTreeMap::new(),
++            last_revision: Flag::new(0),
++            outgoing,
++            touched,
++            undo,
++        }
++    }
++
++    fn seed(wb: &Arc<Workbook>) -> Self {
++        let mut mirror = Self::empty();
++        {
++            let mut txn = mirror.doc.transact_mut_with(LOCAL);
++            for (i, sheet) in wb.sheets.iter().enumerate() {
++                let id = new_id();
++                mirror.order.insert(&mut txn, i as u32, id.as_ref());
++                write_sheet(&mirror.sheets, &mut txn, &id, sheet);
++                mirror.ids.push(id);
++            }
++            mirror.last = wb.sheets.clone();
++            write_book(&mirror.book, &mut mirror.book_json, &mut txn, wb);
++        }
++        mirror.undo.clear_all();
++        mirror.outgoing.borrow_mut().clear();
++        mirror
++    }
++
++    fn from_state(bytes: &[u8]) -> Self {
++        let mirror = Self::empty();
++        if let Ok(update) = Update::decode_v1(bytes) {
++            let _ = mirror.doc.transact_mut_with(REMOTE).apply_update(update);
++        }
++        mirror
++    }
++
++    fn state(&self) -> Vec<u8> {
++        self.doc.transact().encode_state_as_update_v1(&Default::default())
++    }
++
++    fn state_vector(&self) -> Vec<u8> {
++        self.doc.transact().state_vector().encode_v1()
++    }
++
++    fn integrate(&mut self, session: &mut Session, bytes: &[u8]) -> bool {
++        let Ok(update) = Update::decode_v1(bytes) else { return false };
++        let missing = {
++            let mut txn = self.doc.transact_mut_with(REMOTE);
++            if txn.apply_update(update).is_err() {
++                return false;
++            }
++            txn.has_missing_updates()
++        };
++        self.rebuild(session, false);
++        missing
++    }
++
++    fn undo(&mut self, session: &mut Session, undo: bool) {
++        let changed = if undo { self.undo.undo_blocking() } else { self.undo.redo_blocking() };
++        if changed {
++            self.rebuild(session, false);
++        }
++    }
++
++    /// Write this frame's local edits into Yrs.
++    fn capture(&mut self, session: &Session) {
++        let Ok(doc) = session.doc() else { return };
++        let wb = doc.wb.clone();
++        let mut txn = self.doc.transact_mut_with(LOCAL);
++        // Sheets are matched by the engine's identity, which follows a sheet through renames,
++        // moves and copies made by undo.
++        let by_uid: HashMap<u64, (Arc<str>, Arc<Sheet>)> =
++            self.ids.iter().cloned().zip(self.last.iter().cloned()).map(|(id, sheet)| (sheet.uid.get(), (id, sheet))).collect();
++        let mut ids = Vec::with_capacity(wb.sheets.len());
++        for sheet in &wb.sheets {
++            match by_uid.get(&sheet.uid.get()) {
++                Some((id, old)) => {
++                    if !Arc::ptr_eq(old, sheet) {
++                        update_sheet(&self.sheets, &mut txn, id, old, sheet);
++                    }
++                    ids.push(id.clone());
++                }
++                None => {
++                    let id = new_id();
++                    write_sheet(&self.sheets, &mut txn, &id, sheet);
++                    ids.push(id);
++                }
++            }
++        }
++        for id in &self.ids {
++            if !ids.contains(id) {
++                self.sheets.remove(&mut txn, id);
++            }
++        }
++        if ids != self.ids {
++            let len = self.order.len(&txn);
++            self.order.remove_range(&mut txn, 0, len);
++            for (i, id) in ids.iter().enumerate() {
++                self.order.insert(&mut txn, i as u32, id.as_ref());
++            }
++        }
++        write_book(&self.book, &mut self.book_json, &mut txn, &wb);
++        drop(txn);
++        self.ids = ids;
++        self.last = wb.sheets.clone();
++        self.last_revision.set(doc.revision);
++    }
++
++    /// Put what remote updates (or undo) changed into the engine's workbook.
++    fn rebuild(&mut self, session: &mut Session, everything: bool) {
++        let touched = std::mem::take(&mut *self.touched.borrow_mut());
++        if !everything && touched.sheets.is_empty() && touched.cells.is_empty() && !touched.order && !touched.book {
++            return;
++        }
++        let Ok(doc) = session.doc() else { return };
++        let mut wb: Workbook = (*doc.wb).clone();
++        let txn = self.doc.transact();
++        let ids: Vec<Arc<str>> = self
++            .order
++            .iter(&txn)
++            .filter_map(|v| match v {
++                Out::Any(Any::String(id)) => Some(id),
++                _ => None,
++            })
++            .collect();
++        let known: HashMap<&str, &Arc<Sheet>> = self.ids.iter().map(|id| id.as_ref()).zip(self.last.iter()).collect();
++        let mut structural = everything || touched.order || touched.book || ids != self.ids;
++        let mut changed = Vec::new();
++        let mut sheets = Vec::with_capacity(ids.len());
++        for (index, id) in ids.iter().enumerate() {
++            let old = known.get(id.as_ref()).copied();
++            let sheet = match old {
++                Some(old) if !everything && !touched.sheets.contains(id) => {
++                    match touched.cells.get(id) {
++                        Some(keys) => {
++                            let mut sheet = (**old).clone();
++                            for key in keys {
++                                let Some(at) = parse_key(key) else { continue };
++                                match read_cell(&self.sheets, &txn, id, key) {
++                                    Some(cell) => sheet.cells.set(at, cell),
++                                    None => {
++                                        sheet.cells.remove(at);
++                                    }
++                                }
++                                changed.push((index, at));
++                            }
++                            Arc::new(sheet)
++                        }
++                        None => old.clone(),
++                    }
++                }
++                _ => {
++                    structural = true;
++                    match read_sheet(&self.sheets, &txn, id) {
++                        Some(mut sheet) => {
++                            // The engine's identity stays with the sheet it already had.
++                            if let Some(old) = old {
++                                sheet.uid = old.uid;
++                                sheet.file_id = old.file_id;
++                            }
++                            Arc::new(sheet)
++                        }
++                        None => continue,
++                    }
++                }
++            };
++            sheets.push(sheet);
++        }
++        if everything || touched.book {
++            let mut values = BTreeMap::new();
++            for (key, value) in self.book.iter(&txn) {
++                if let Out::Any(Any::String(json)) = value {
++                    values.insert(key.to_string(), json.to_string());
++                }
++            }
++            if let Some(patched) = patch_book(&wb, &values) {
++                wb = patched;
++            }
++            self.book_json = values;
++        }
++        drop(txn);
++        if sheets.is_empty() {
++            return;
++        }
++        wb.sheets = sheets.clone();
++        if structural {
++            changed.clear();
++        }
++        if let Err(e) = session.collab_replace(wb, &changed, structural) {
++            log::warn!("collaboration: {e}");
++            return;
++        }
++        // The engine may have adjusted the sheets (equations, linked values): mirror what it holds.
++        if let Ok(doc) = session.doc() {
++            self.last = doc.wb.sheets.clone();
++            self.last_revision.set(doc.revision);
++        }
++        self.ids = ids;
++    }
++}
++
++fn write_sheet(sheets: &MapRef, txn: &mut TransactionMut, id: &str, sheet: &Sheet) {
++    let map = sheets.insert(txn, id, MapPrelim::default());
++    map.insert(txn, "p", sheet_props(sheet));
++    let cells = map.insert(txn, "c", MapPrelim::default());
++    for (at, cell) in sheet.cells.iter() {
++        cells.insert(txn, key(at), input(cell));
++    }
++}
++
++fn update_sheet(sheets: &MapRef, txn: &mut TransactionMut, id: &str, old: &Sheet, new: &Sheet) {
++    let Some(Out::YMap(map)) = sheets.get(txn, id) else {
++        write_sheet(sheets, txn, id, new);
++        return;
++    };
++    let props = sheet_props(new);
++    if sheet_props(old) != props {
++        map.insert(txn, "p", props);
++    }
++    let Some(Out::YMap(cells)) = map.get(txn, "c") else {
++        write_sheet(sheets, txn, id, new);
++        return;
++    };
++    for at in old.cells.diff(&new.cells) {
++        match new.cells.get(at) {
++            Some(cell) => {
++                let value = input(cell);
++                // A recalculated result alone is not an edit.
++                if old.cells.get(at).map(input).as_deref() != Some(value.as_str()) {
++                    cells.insert(txn, key(at), value);
++                }
++            }
++            None => {
++                cells.remove(txn, &key(at));
++            }
++        }
++    }
++}
++
++fn write_book(book: &MapRef, last: &mut BTreeMap<String, String>, txn: &mut TransactionMut, wb: &Workbook) {
++    for (field, json) in book_fields(wb) {
++        if last.get(&field) != Some(&json) {
++            book.insert(txn, field.as_str(), json.as_str());
++            last.insert(field, json);
++        }
++    }
++}
++
++fn patch_book(wb: &Workbook, values: &BTreeMap<String, String>) -> Option<Workbook> {
++    let mut bare = wb.clone();
++    bare.sheets = Vec::new();
++    let Ok(Json::Object(mut fields)) = serde_json::to_value(&bare) else { return None };
++    let mut changed = false;
++    for (key, json) in values {
++        let Ok(value) = serde_json::from_str::<Json>(json) else { continue };
++        if fields.get(key) != Some(&value) {
++            fields.insert(key.clone(), value);
++            changed = true;
++        }
++    }
++    if !changed {
++        return None;
++    }
++    let mut patched: Workbook = serde_json::from_value(Json::Object(fields)).ok()?;
++    patched.sheets = wb.sheets.clone();
++    Some(patched)
++}
++
++fn read_cell<T: ReadTxn>(sheets: &MapRef, txn: &T, id: &str, key: &str) -> Option<Cell> {
++    let Out::YMap(map) = sheets.get(txn, id)? else { return None };
++    let Out::YMap(cells) = map.get(txn, "c")? else { return None };
++    match cells.get(txn, key)? {
++        Out::Any(Any::String(json)) => serde_json::from_str(&json).ok(),
++        _ => None,
++    }
++}
++
++fn read_sheet<T: ReadTxn>(sheets: &MapRef, txn: &T, id: &str) -> Option<Sheet> {
++    let Out::YMap(map) = sheets.get(txn, id)? else { return None };
++    let Out::Any(Any::String(props)) = map.get(txn, "p")? else { return None };
++    let mut sheet: Sheet = serde_json::from_str(&props).ok()?;
++    sheet.cells = CellStore::new();
++    if let Some(Out::YMap(cells)) = map.get(txn, "c") {
++        for (key, value) in cells.iter(txn) {
++            if let (Some(at), Out::Any(Any::String(json))) = (parse_key(key), value)
++                && let Ok(cell) = serde_json::from_str::<Cell>(&json)
++            {
++                sheet.cells.set(at, cell);
++            }
++        }
++    }
++    Some(sheet)
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    struct Peer {
++        session: Session,
++        mirror: Mirror,
++    }
++
++    fn workbook_session() -> Session {
++        let mut session = Session::new();
++        session.execute("file.new", json!({})).unwrap();
++        session.collaborating = true;
++        session
++    }
++
++    impl Peer {
++        fn seeding() -> (Self, Vec<u8>) {
++            let session = workbook_session();
++            let mirror = Mirror::seed(&session.doc().unwrap().wb);
++            mirror.last_revision.set(session.doc().unwrap().revision);
++            let seed = mirror.state();
++            (Peer { session, mirror }, seed)
++        }
++        fn joining(state: &[u8]) -> Self {
++            let mut session = workbook_session();
++            let mut mirror = Mirror::from_state(state);
++            mirror.rebuild(&mut session, true);
++            Peer { session, mirror }
++        }
++        fn run(&mut self, id: &str, params: Json) {
++            self.session.execute(id, params).unwrap();
++            if let Some(undo) = self.session.collab_undo.take() {
++                self.mirror.undo(&mut self.session, undo);
++            }
++            if self.session.doc().unwrap().revision != self.mirror.last_revision.get() {
++                self.mirror.capture(&self.session);
++            }
++        }
++        fn set(&mut self, cell: &str, text: &str) {
++            self.run("cell.set", json!({"cell": cell, "input": text}));
++        }
++        fn outgoing(&self) -> Vec<Vec<u8>> {
++            self.mirror.outgoing.borrow_mut().drain(..).collect()
++        }
++        fn receive(&mut self, updates: &[Vec<u8>]) {
++            for update in updates {
++                self.mirror.integrate(&mut self.session, update);
++            }
++        }
++        fn value(&self, row: u32, col: u32) -> Value {
++            let wb = &self.session.doc().unwrap().wb;
++            wb.sheets[0].cells.get(CellRef::new(row, col)).map(|c| c.value.clone()).unwrap_or(Value::Empty)
++        }
++    }
++
++    fn exchange(a: &mut Peer, b: &mut Peer) {
++        let (from_a, from_b) = (a.outgoing(), b.outgoing());
++        b.receive(&from_a);
++        a.receive(&from_b);
++    }
++
++    #[test]
++    fn cells_typed_at_once_reach_both_and_formulas_recalculate_on_each_side() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.set("A1", "2");
++        b.set("A2", "3");
++        exchange(&mut a, &mut b);
++        // A formula typed by one, over a value typed by the other.
++        a.set("A3", "=A1*A2");
++        exchange(&mut a, &mut b);
++        assert_eq!(b.value(2, 0), Value::Number(6.0));
++        // The other changes an input: both recalculate.
++        b.set("A1", "10");
++        exchange(&mut a, &mut b);
++        assert_eq!(a.value(2, 0), Value::Number(30.0));
++        assert_eq!(b.value(2, 0), Value::Number(30.0));
++    }
++
++    #[test]
++    fn undo_takes_back_only_the_users_own_cells() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.set("B1", "mío");
++        b.set("B2", "suyo");
++        exchange(&mut a, &mut b);
++        a.run("edit.undo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(b.value(0, 1), Value::Empty);
++        assert_eq!(a.value(1, 1), b.value(1, 1));
++        assert_ne!(a.value(1, 1), Value::Empty);
++    }
++}
+diff --git a/apps/gridcraft-web/src/main.rs b/apps/gridcraft-web/src/main.rs
+index 823a68e..579378b 100644
+--- a/apps/gridcraft-web/src/main.rs
++++ b/apps/gridcraft-web/src/main.rs
+@@ -23,6 +23,8 @@
+ 
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod api;
++#[cfg(any(target_arch = "wasm32", test))]
++mod collab;
+ #[cfg(target_arch = "wasm32")]
+ mod host;
+ #[cfg(any(target_arch = "wasm32", test))]
+diff --git a/apps/gridcraft-web/src/web.rs b/apps/gridcraft-web/src/web.rs
+index 1108c4c..42c5824 100644
+--- a/apps/gridcraft-web/src/web.rs
++++ b/apps/gridcraft-web/src/web.rs
+@@ -100,7 +100,9 @@ pub fn start() {
+                         bridge.post_ready();
+                     }
+                     crate::api::install(&mut app, cc.egui_ctx.clone());
+-                    Ok(Box::new(WebShell { app, inbox, bridge: app_bridge, prefs }))
++                    // Santolv Services: in host mode, the workbook is shared with its other editors.
++                    let collab = app_bridge.as_ref().and_then(|_| crate::collab::Collab::connect(CANVAS_ID, cc.egui_ctx.clone(), app.session.doc().ok().map(|d| d.uid)));
++                    Ok(Box::new(WebShell { app, inbox, bridge: app_bridge, prefs, collab }))
+                 }),
+             )
+             .await;
+@@ -129,6 +131,7 @@ struct WebShell {
+     inbox: Inbox,
+     bridge: Option<crate::host::Bridge>,
+     prefs: crate::prefs::PrefsSync,
++    collab: Option<crate::collab::Collab>,
+ }
+ 
+ fn local_storage() -> Option<web_sys::Storage> {
+@@ -158,6 +161,19 @@ impl eframe::App for WebShell {
+             });
+         }
+         self.app.logic(ctx);
++        if let Some(collab) = &mut self.collab {
++            self.app.session.collaborating = true;
++            let requests = collab.frame(&mut self.app.session);
++            if requests.repaint {
++                ctx.request_repaint();
++            }
++            if requests.save {
++                // Autosave: the page asked for the file (it stores it in Drive).
++                if let Err(e) = self.app.run("file.save", serde_json::json!({})) {
++                    log::warn!("autosave: {e}");
++                }
++            }
++        }
+         // Store changed preferences straight away: a reload or closed tab runs no exit code (#1562).
+         let changed = self.prefs.changed(&self.app);
+         if !changed.is_empty() {
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 5897952..018e085 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -518,6 +518,11 @@ pub struct Session {
+     /// Macros the person allowed to run in this session: (document uid, the macro's content as
+     /// canonical JSON, from [`macros::fingerprint`]).
+     pub macro_approvals: std::collections::HashSet<(u64, String)>,
++    /// Santolv Services: the workbook is edited together with others. Undo and redo then only
++    /// take back this user's own changes, which the collaboration layer does.
++    pub collaborating: bool,
++    /// Santolv Services: an undo (`true`) or redo (`false`) the collaboration layer must perform.
++    pub collab_undo: Option<bool>,
+     /// The macro being debugged, between debugger actions.
+     pub macro_debug: Option<macros::debug::Debugger>,
+     /// Where the macro recorder started (beside `recorder`, its buffer).
+@@ -685,6 +690,12 @@ impl Session {
+     /// unless an undo group is open on the document (the group then makes the step).
+     /// Panics inside commands are caught and reported; the workbook is restored.
+     pub fn execute(&mut self, id: &str, params: Json) -> Result<Json> {
++        // Santolv Services: undo restores a whole-workbook snapshot, which would also take back
++        // other people's edits; the collaboration layer undoes only this user's.
++        if self.collaborating && self.depth == 0 && matches!(id, "edit.undo" | "edit.redo") {
++            self.collab_undo = Some(id == "edit.undo");
++            return Ok(Json::Null);
++        }
+         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+         if let Err(why) = (spec.enabled)(self) {
+             return Err(EngineError::Disabled(id.to_string(), why));
+@@ -1110,6 +1121,27 @@ impl Session {
+         Ok(g)
+     }
+ 
++    /// Santolv Services: put a workbook merged with other people's edits in place of the active
++    /// one, recalculated as an edit would be (only `changed` cells and their dependents, or
++    /// everything after a structural change). Not an undo step.
++    pub fn collab_replace(&mut self, mut wb: Workbook, changed: &[calc::Key], structural: bool) -> Result<()> {
++        let d = self.doc_mut()?;
++        wb.refresh_equations();
++        if structural {
++            d.calc.recalc_all(&mut wb);
++        } else if !changed.is_empty() {
++            d.calc.cells_changed(&mut wb, changed);
++        }
++        cmd::controls::sync_linked_values(&mut wb);
++        let active = wb.sheets.len().saturating_sub(1);
++        if wb.active().is_none() {
++            wb.set_active_sheet(active);
++        }
++        d.wb = Arc::new(wb);
++        d.revision += 1;
++        Ok(())
++    }
++
+     pub fn run(&mut self, id: &str, params: Json) -> std::result::Result<Json, String> {
+         self.execute(id, params).map_err(|e| e.to_string())
+     }

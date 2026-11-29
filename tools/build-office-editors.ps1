@@ -20,7 +20,7 @@ foreach ($e in $editors) {
   $dir = Join-Path $Source $name
   if (-not (Test-Path $dir)) { git clone --quiet --depth 1 --branch $tag $repo $dir }
   $head = (git -C $dir rev-parse HEAD).Trim()
-  if ($head -ne $commit) { throw "$name: $tag is $head, expected $commit. Refusing to build." }
+  if ($head -ne $commit) { throw "${name}: $tag is $head, expected $commit. Refusing to build." }
   $patch = Join-Path $PSScriptRoot "../office/editors/$name.patch"
   $patchNote = ''
   if (Test-Path $patch) {
@@ -33,21 +33,25 @@ foreach ($e in $editors) {
     git -C $dir apply --reverse --check $patch 2>$null
     if ($LASTEXITCODE) {
       git -C $dir apply --check $patch
-      if ($LASTEXITCODE) { throw "$name: the collaboration patch does not apply to $tag." }
+      if ($LASTEXITCODE) { throw "${name}: the collaboration patch does not apply to $tag." }
       git -C $dir apply $patch
-      if ($LASTEXITCODE) { throw "$name: applying the collaboration patch failed." }
+      if ($LASTEXITCODE) { throw "${name}: applying the collaboration patch failed." }
     }
     $patchNote = ' + santolv collaboration ' + (Get-FileHash $patch -Algorithm SHA256).Hash.ToLower()
   }
   Push-Location $dir
-  try { cargo build --locked --release --target wasm32-unknown-unknown -p $package } finally { Pop-Location }
-  if ($LASTEXITCODE) { throw "$name: build failed" }
+  # Cargo reports progress and warnings on stderr, which Windows PowerShell 5.1 would take for a
+  # failure under 'Stop': only its exit code counts.
+  try {
+    & { $ErrorActionPreference = 'Continue'; cargo build --locked --release --target wasm32-unknown-unknown -p $package 2>&1 | Out-Host }
+  } finally { Pop-Location }
+  if ($LASTEXITCODE) { throw "${name}: build failed" }
   $wasm = Join-Path $dir "target\wasm32-unknown-unknown\release\$package.wasm"
   $out = Join-Path $Install $name
   $staging = "$out.new"
   if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
   wasm-bindgen --target web --no-typescript --out-dir $staging $wasm
-  if ($LASTEXITCODE) { throw "$name: wasm-bindgen failed" }
+  if ($LASTEXITCODE) { throw "${name}: wasm-bindgen failed" }
   Set-Content (Join-Path $staging 'RELEASE.txt') "$repo $tag $commit$patchNote" -Encoding utf8
   if (Test-Path $out) { Remove-Item -Recurse -Force $out }
   Move-Item $staging $out

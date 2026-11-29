@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 4654de9..bfff0c1 100644
+index 4654de9..1143374 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -240,11 +240,20 @@ dependencies = [
@@ -57,7 +57,15 @@ index 4654de9..bfff0c1 100644
  [[package]]
  name = "dasp_sample"
  version = "0.11.0"
-@@ -1538,6 +1561,8 @@ dependencies = [
+@@ -1518,6 +1541,7 @@ dependencies = [
+  "egui_extras",
+  "egui_kittest",
+  "log",
++ "santolv-office-collab",
+  "serde",
+  "serde_json",
+  "skrifa 0.47.0",
+@@ -1538,6 +1562,8 @@ dependencies = [
   "js-sys",
   "log",
   "rfd",
@@ -66,7 +74,7 @@ index 4654de9..bfff0c1 100644
   "serde_json",
   "wasm-bindgen",
   "wasm-bindgen-futures",
-@@ -1942,7 +1967,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1942,7 +1968,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
  dependencies = [
   "libc",
@@ -75,7 +83,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -1991,6 +2016,9 @@ name = "fastrand"
+@@ -1991,6 +2017,9 @@ name = "fastrand"
  version = "2.5.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
@@ -85,7 +93,7 @@ index 4654de9..bfff0c1 100644
  
  [[package]]
  name = "fax"
-@@ -2439,6 +2467,12 @@ dependencies = [
+@@ -2439,6 +2468,12 @@ dependencies = [
   "smallvec",
  ]
  
@@ -98,7 +106,7 @@ index 4654de9..bfff0c1 100644
  [[package]]
  name = "hashbrown"
  version = "0.15.5"
-@@ -3103,7 +3137,7 @@ dependencies = [
+@@ -3103,7 +3138,7 @@ dependencies = [
   "bitflags 2.13.2",
   "libc",
   "plain",
@@ -107,7 +115,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -3365,7 +3399,7 @@ version = "0.50.3"
+@@ -3365,7 +3400,7 @@ version = "0.50.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
  dependencies = [
@@ -116,7 +124,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -3868,7 +3902,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3868,7 +3903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
  dependencies = [
   "libc",
@@ -125,7 +133,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -4422,9 +4456,9 @@ dependencies = [
+@@ -4422,9 +4457,9 @@ dependencies = [
  
  [[package]]
  name = "redox_syscall"
@@ -137,7 +145,7 @@ index 4654de9..bfff0c1 100644
  dependencies = [
   "bitflags 2.13.2",
  ]
-@@ -4520,7 +4554,7 @@ dependencies = [
+@@ -4520,7 +4555,7 @@ dependencies = [
   "errno",
   "libc",
   "linux-raw-sys 0.12.1",
@@ -146,7 +154,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -4577,7 +4611,7 @@ dependencies = [
+@@ -4577,7 +4612,7 @@ dependencies = [
   "security-framework",
   "security-framework-sys",
   "webpki-root-certs",
@@ -155,7 +163,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -4636,6 +4670,16 @@ dependencies = [
+@@ -4636,6 +4671,18 @@ dependencies = [
   "winapi-util",
  ]
  
@@ -163,7 +171,9 @@ index 4654de9..bfff0c1 100644
 +name = "santolv-office-collab"
 +version = "0.1.0"
 +dependencies = [
++ "egui",
 + "js-sys",
++ "serde_json",
 + "wasm-bindgen",
 + "web-sys",
 + "yrs",
@@ -172,7 +182,7 @@ index 4654de9..bfff0c1 100644
  [[package]]
  name = "schannel"
  version = "0.1.30"
-@@ -4874,6 +4918,15 @@ dependencies = [
+@@ -4874,6 +4921,15 @@ dependencies = [
   "version_check",
  ]
  
@@ -188,7 +198,7 @@ index 4654de9..bfff0c1 100644
  [[package]]
  name = "smallvec"
  version = "1.16.2"
-@@ -5257,10 +5310,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5257,10 +5313,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
  dependencies = [
   "fastrand",
@@ -201,7 +211,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -5389,9 +5442,9 @@ dependencies = [
+@@ -5389,9 +5445,9 @@ dependencies = [
  
  [[package]]
  name = "tokio"
@@ -213,7 +223,7 @@ index 4654de9..bfff0c1 100644
  dependencies = [
   "pin-project-lite",
  ]
-@@ -6222,7 +6275,7 @@ version = "0.1.11"
+@@ -6222,7 +6278,7 @@ version = "0.1.11"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
  dependencies = [
@@ -222,7 +232,7 @@ index 4654de9..bfff0c1 100644
  ]
  
  [[package]]
-@@ -6774,6 +6827,24 @@ dependencies = [
+@@ -6774,6 +6830,24 @@ dependencies = [
   "synstructure",
  ]
  
@@ -275,10 +285,10 @@ index da9dc7d..280c7a0 100644
  # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
 diff --git a/apps/deckcraft-web/src/collab.rs b/apps/deckcraft-web/src/collab.rs
 new file mode 100644
-index 0000000..0c84e4e
+index 0000000..b897a70
 --- /dev/null
 +++ b/apps/deckcraft-web/src/collab.rs
-@@ -0,0 +1,1241 @@
+@@ -0,0 +1,1349 @@
 +//! Real-time collaboration (Santolv Services): a Yrs document mirroring the open presentation,
 +//! kept in step with the engine in both directions on every frame.
 +//!
@@ -317,7 +327,6 @@ index 0000000..0c84e4e
 +use santolv_office_collab::yrs::types::{Attrs, Event, Events, PathSegment};
 +use santolv_office_collab::yrs::undo::Options as UndoOptions;
 +use santolv_office_collab::yrs::updates::decoder::Decode;
-+#[cfg(target_arch = "wasm32")]
 +use santolv_office_collab::yrs::updates::encoder::Encode;
 +use santolv_office_collab::yrs::{
 +    Any, Array, ArrayPrelim, ArrayRef, Assoc, DeepObservable, Doc, IndexedSequence, Map, MapPrelim, MapRef, OffsetKind, Options, Out,
@@ -325,7 +334,7 @@ index 0000000..0c84e4e
 +};
 +use santolv_office_collab::LOCAL;
 +#[cfg(target_arch = "wasm32")]
-+use santolv_office_collab::{Inbound, Page};
++use santolv_office_collab::{Inbound, Mark, Page, SaveState};
 +use serde_json::Value as Json;
 +
 +const REMOTE: &str = "santolv-remote";
@@ -412,8 +421,48 @@ index 0000000..0c84e4e
 +        for update in mirror.outgoing.borrow_mut().drain(..) {
 +            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
 +        }
++        // Where this user is, for the others (sent only when it changes; never part of the document).
++        self.page.publish(&mirror.presence(session));
 +        requests
 +    }
++
++    /// The document's saving, as the suite reports it.
++    pub fn status(&self) -> SaveState {
++        if self.mirror.is_some() { self.page.status() } else { SaveState::Hidden }
++    }
++
++    /// Outline the shapes other people selected and draw their carets (after the app drew its frame).
++    pub fn paint(&self, app: &deckcraft_ui_egui::SlideApp, painter: &egui::Painter) {
++        let Some(mirror) = &self.mirror else { return };
++        if app.session.active().map(|d| d.uid) != self.document {
++            return;
++        }
++        let peers = self.page.peers();
++        let mut marks = Vec::new();
++        let mut area = None;
++        for peer in &peers {
++            let Some((shapes, text)) = mirror.position(&app.session, &peer.state) else { continue };
++            let Some((view, outline, caret, fill)) = deckcraft_ui_egui::canvas::peer_marks(app, &shapes, text.as_ref()) else { continue };
++            area = Some(view);
++            marks.push((peer, Mark { caret, fill, outline, ..Mark::default() }));
++        }
++        if let Some(area) = area {
++            santolv_office_collab::presence::paint(painter, area, &marks);
++        }
++    }
++}
++
++#[cfg(any(target_arch = "wasm32", test))]
++fn hex(bytes: &[u8]) -> String {
++    bytes.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++#[cfg(any(target_arch = "wasm32", test))]
++fn unhex(text: &str) -> Option<Vec<u8>> {
++    if text.len() % 2 != 0 {
++        return None;
++    }
++    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
 +}
 +
 +#[derive(Default)]
@@ -1080,6 +1129,52 @@ index 0000000..0c84e4e
 +        keep
 +    }
 +
++    /// Where this user is, for the others: the slide and the shapes they selected (shared ids)
++    /// and the text they are editing, as positions that follow everyone's edits.
++    #[cfg(any(target_arch = "wasm32", test))]
++    fn presence(&self, session: &Session) -> Json {
++        let Ok(st) = session.doc() else { return serde_json::json!({}) };
++        let sel = &st.selection;
++        let Some(slide_id) = self.ids.get(sel.slide) else { return serde_json::json!({}) };
++        let shapes = self.shape_ids.get(slide_id);
++        let shared = |id: ShapeId| shapes.and_then(|ids| ids.iter().find(|(e, _)| *e == id)).map(|(_, s)| s.to_string());
++        let mut state = serde_json::json!({
++            "s": slide_id.as_ref(),
++            "o": sel.shapes.iter().take(32).filter_map(|id| shared(*id)).collect::<Vec<_>>(),
++        });
++        if let Some((_, Some(shape), anchor, caret)) = self.keep(session).text {
++            state["t"] = serde_json::json!([shape.as_ref(), hex(&anchor.encode_v1()), hex(&caret.encode_v1())]);
++        }
++        state
++    }
++
++    /// Another person's selection, when they are on the slide this user is looking at.
++    #[cfg(any(target_arch = "wasm32", test))]
++    fn position(&self, session: &Session, state: &Json) -> Option<(Vec<ShapeId>, Option<deckcraft_engine::TextSel>)> {
++        let st = session.doc().ok()?;
++        let slide_id = self.ids.get(st.selection.slide)?;
++        if slide_id.as_ref() != state.get("s")?.as_str()? {
++            return None;
++        }
++        let shapes = self.shape_ids.get(slide_id)?;
++        let engine = |shared: &str| shapes.iter().find(|(_, s)| s.as_ref() == shared).map(|(e, _)| *e);
++        let selected = state.get("o").and_then(Json::as_array).map(|o| o.iter().take(32).filter_map(|s| engine(s.as_str()?)).collect()).unwrap_or_default();
++        let text = (|| {
++            let t = state.get("t")?;
++            let shape_shared = t.get(0)?.as_str()?;
++            let shape = engine(shape_shared)?;
++            let slide = self.last.get(st.selection.slide)?;
++            let body = paragraphs(slide.shapes.iter().find(|s| s.id == shape)?);
++            let txn = self.doc.transact();
++            let at = |i: usize| -> Option<(usize, usize)> {
++                let sticky = StickyIndex::decode_v1(&unhex(t.get(i)?.as_str()?)?).ok()?;
++                Some(position_of(body, sticky.get_offset(&txn)?.index as usize))
++            };
++            Some(deckcraft_engine::TextSel { shape, anchor: at(1)?, caret: at(2)?, ..Default::default() })
++        })();
++        Some((selected, text))
++    }
++
 +    /// Write this frame's local edits into Yrs.
 +    fn capture(&mut self, session: &Session) {
 +        let Ok(st) = session.doc() else { return };
@@ -1413,6 +1508,29 @@ index 0000000..0c84e4e
 +    }
 +
 +    #[test]
++    fn a_persons_shape_and_caret_show_where_they_are() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        b.edit(0, 0);
++        b.type_text("Hola");
++        exchange(&mut a, &mut b);
++        let published = b.mirror.presence(&b.session);
++        let (shapes, text) = a.mirror.position(&a.session, &published).unwrap();
++        let st = a.session.doc().unwrap();
++        let first = st.doc.slides[st.selection.slide].shapes[0].id;
++        assert_eq!(shapes, vec![first]);
++        let text = text.unwrap();
++        assert_eq!((text.shape, text.caret), (first, (0, 4)));
++        // A types before B's caret: B's caret, as A sees it, moves with B's text.
++        a.edit(0, 0);
++        a.type_text("¡");
++        exchange(&mut a, &mut b);
++        let (_, text) = a.mirror.position(&a.session, &published).unwrap();
++        assert_eq!(text.unwrap().caret, (0, "¡Hola".chars().count()));
++        assert_eq!(a.mirror.position(&a.session, &json!({})), None);
++    }
++
++    #[test]
 +    fn a_joining_editor_gets_the_whole_presentation() {
 +        let (a, seed) = Peer::seeding();
 +        let b = Peer::joining(&seed);
@@ -1534,7 +1652,7 @@ index 6964162..0ae08fb 100644
  mod host;
  #[cfg(target_arch = "wasm32")]
 diff --git a/apps/deckcraft-web/src/web.rs b/apps/deckcraft-web/src/web.rs
-index 8801860..29ba862 100644
+index 8801860..13c96fb 100644
 --- a/apps/deckcraft-web/src/web.rs
 +++ b/apps/deckcraft-web/src/web.rs
 @@ -80,7 +80,9 @@ pub fn start() {
@@ -1557,13 +1675,14 @@ index 8801860..29ba862 100644
  }
  
  impl eframe::App for WebShell {
-@@ -131,6 +135,19 @@ impl eframe::App for WebShell {
+@@ -131,6 +135,20 @@ impl eframe::App for WebShell {
              bridge.open_files(&mut self.app);
          }
          self.app.logic(ctx);
 +        if let Some(collab) = &mut self.collab {
 +            self.app.session.collaborating = true;
 +            let requests = collab.frame(&mut self.app.session);
++            self.app.hosted_save = Some(collab.status());
 +            if requests.repaint {
 +                ctx.request_repaint();
 +            }
@@ -1577,6 +1696,17 @@ index 8801860..29ba862 100644
          if let Some(bridge) = &self.bridge {
              bridge.report_dirty(&self.app);
          }
+@@ -170,6 +188,10 @@ impl eframe::App for WebShell {
+ 
+     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+         self.app.ui(ui);
++        // Santolv Services: the shapes other people selected and their carets.
++        if let Some(collab) = &self.collab {
++            collab.paint(&self.app, ui.painter());
++        }
+     }
+ }
+ 
 diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 index 26b88eb..ca508ed 100644
 --- a/crates/engine/src/lib.rs
@@ -1616,3 +1746,125 @@ index 26b88eb..ca508ed 100644
          // Any other edit (or a click, a key, undo) settles an input method's composition first.
          if self.depth == 0 && (spec.journal || spec.undoable) && !matches!(id, "text.compose" | "text.commit") {
              self.settle_composition();
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index 166eba2..0b01062 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -17,6 +17,8 @@ deckcraft-text = { workspace = true }
+ deckcraft-render = { workspace = true }
+ deckcraft-anim = { workspace = true }
+ deckcraft-engine = { workspace = true }
++# Santolv Services: the save status and other people's presence, shared by the suite's editors.
++santolv-office-collab = { path = "../../santolv/collab" }
+ deckcraft-media = { workspace = true }
+ egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
+ egui_extras = { workspace = true }
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index 6fa915a..08285d2 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -43,6 +43,7 @@ impl SlideApp {
+             last_fill: serde_json::json!("accent1"),
+             last_outline: serde_json::json!("tx1"),
+             table_pen: serde_json::json!({"width": 1.0}),
++            hosted_save: None,
+             session,
+             services,
+             ui: UiState::default(),
+@@ -78,6 +79,7 @@ impl SlideApp {
+             eyedropper: None,
+             canvas_scale: 1.0,
+             slide_rect: None,
++            canvas_view: None,
+             canvas_region: None,
+             palette: None,
+             integrated_titlebar: false,
+diff --git a/crates/ui-egui/src/canvas.rs b/crates/ui-egui/src/canvas.rs
+index 526d046..12da80d 100644
+--- a/crates/ui-egui/src/canvas.rs
++++ b/crates/ui-egui/src/canvas.rs
+@@ -247,6 +247,7 @@ pub fn show(app: &mut SlideApp, ui: &mut Ui) {
+         d.insert_temp(last_id, (exact_rect, scale));
+     });
+     app.slide_rect = Some(slide_rect);
++    app.canvas_view = Some(avail);
+     app.canvas_scale = scale;
+     let xf = Xf { origin: slide_rect.min, scale };
+     let painter = ui.painter_at(avail);
+@@ -405,3 +406,37 @@ mod guides_tests;
+ #[cfg(test)]
+ #[path = "media_bar_tests.rs"]
+ mod media_bar_tests;
++
++/// Santolv Services: another person's marks on the current slide, on screen: the canvas area,
++/// the bounds of the shapes they selected, their caret (top and height) and their selected text.
++pub fn peer_marks(
++    app: &SlideApp,
++    shapes: &[deckcraft_engine::model::ShapeId],
++    text: Option<&deckcraft_engine::TextSel>,
++) -> Option<(Rect, Vec<Rect>, Option<(Pos2, f32)>, Vec<Rect>)> {
++    let st = app.session.active()?;
++    let (view, slide) = (app.canvas_view?, app.slide_rect?);
++    let xf = Xf { origin: slide.min, scale: app.canvas_scale };
++    let outlines = shapes
++        .iter()
++        .filter_map(|id| st.shape(*id))
++        .map(|sh| {
++            let x = deckcraft_engine::cmd::xfrm_of(&st.doc, &st.selection, sh);
++            let a = x.affine();
++            let corners = [Point::new(0.0, 0.0), Point::new(x.w, 0.0), Point::new(x.w, x.h), Point::new(0.0, x.h)].map(|q| xf.to_screen(a * q));
++            Rect::from_points(&corners)
++        })
++        .collect();
++    let mut caret = None;
++    let mut selected = Vec::new();
++    if let Some(ts) = text {
++        if let Some(marks) = overlays::text_marks(st, ts) {
++            selected = marks.selection.iter().map(|quad| Rect::from_points(&quad.map(|q| xf.to_screen(q)))).collect();
++        }
++        if let Some((top, bottom)) = deckcraft_engine::cmd::text::caret_line(st, ts) {
++            let (top, bottom) = (xf.to_screen(top), xf.to_screen(bottom));
++            caret = Some((top, (bottom - top).length()));
++        }
++    }
++    Some((view, outlines, caret, selected))
++}
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 3654fa1..ef7855e 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -223,6 +223,9 @@ pub struct SlideApp {
+     pub last_outline: serde_json::Value,
+     /// Table Design's border pen (`color`, `width`, `dash` for `table.borders`).
+     pub table_pen: serde_json::Value,
++    /// Hosted by Santolv Services: saving is always automatic, and the title bar shows its state
++    /// (from the suite) beside the Save button.
++    pub hosted_save: Option<santolv_office_collab::SaveState>,
+     pub session: Session,
+     pub services: Services,
+     pub ui: UiState,
+@@ -287,6 +290,8 @@ pub struct SlideApp {
+     pub eyedropper: Option<eyedropper::State>,
+     pub canvas_scale: f32,
+     pub slide_rect: Option<egui::Rect>,
++    /// The slide canvas's visible area last frame (where other people's marks are drawn).
++    pub canvas_view: Option<egui::Rect>,
+     /// Where the canvas texture (the slide and the pasteboard drawn around it) is on screen.
+     pub canvas_region: Option<egui::Rect>,
+     pub palette: Option<(String, usize)>,
+diff --git a/crates/ui-egui/src/ribbon/title_bar.rs b/crates/ui-egui/src/ribbon/title_bar.rs
+index 6c7e825..edd44a9 100644
+--- a/crates/ui-egui/src/ribbon/title_bar.rs
++++ b/crates/ui-egui/src/ribbon/title_bar.rs
+@@ -54,6 +54,11 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
+         let has_doc = app.session.active().is_some();
+         let dirty = app.session.active().is_some_and(|d| d.is_dirty());
+         crate::qat::show(app, &mut child);
++        // Santolv Services: the save status beside the Save button, as the suite reports it.
++        if let Some(state) = app.hosted_save {
++            child.add_space(8.0);
++            santolv_office_collab::presence::save_status(&mut child, state, theme::font(12.0), t.text_dim);
++        }
+         let title =
+             app.session.active().map(|d| format!("{}{}", d.title(), if dirty { " — Edited" } else { "" })).unwrap_or_else(|| "DeckCraft".into());
+         ui.painter().text(rect.center(), Align2::CENTER_CENTER, title, theme::font(13.0), t.text);

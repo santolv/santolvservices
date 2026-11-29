@@ -3,6 +3,10 @@
 // canvas): the host sends `<app>:open` with the file, and the app hands every save to the host as
 // `<app>:save` instead of downloading. Files come from and go back to Drive through the Drive API,
 // with Drive's revision check, so a save never overwrites a newer version saved elsewhere.
+//
+// The same top-bar controls in every editor: the people editing the document with the user and
+// «Compartir» (frontend/shared/office-share.js). Saving is always automatic; the editor shows its
+// state beside its own Save button (`<app>:collab-status`), from what the server confirms.
 (() => {
   'use strict';
   const API_ORIGIN='';
@@ -12,22 +16,23 @@
   const params = new URLSearchParams(location.search);
   const CHUNK = 1024 * 1024;
   const MAX_BYTES = 512 * 1024 * 1024;
-  let me, file = null, dirty = false, saving = Promise.resolve(), collab = null;
+  // A document edited alone (too large to share) is saved this long after its last change.
+  const ALONE_AUTOSAVE_MS = 2500;
+  let me, file = null, dirty = false, saving = Promise.resolve(), collab = null, alone = false, aloneTimer = null;
+  // What the page itself says (the saving state is the editor's to show).
   const COLLAB_STATUS = {
-    connecting: ['Conectando…', 'pending'],
-    saving: ['Guardando…', 'pending'],
-    saved: ['Guardado', 'saved'],
-    offline: ['Sin conexión: los cambios se enviarán al reconectar', 'error'],
-    readonly: ['Solo lectura', 'saved'],
-    stopped: ['', 'info'],
-    unavailable: ['Este archivo es demasiado grande para editarlo a la vez con otras personas: guarda tus cambios con Guardar.', 'info'],
-    error: ['Ya no tienes acceso a este documento.', 'error']
+    revoked: ['Ya no tienes acceso a este documento.', 'error'],
+    unavailable: ['Este archivo es demasiado grande para editarlo a la vez con otras personas: se guarda automáticamente, pero sin ver los cambios de los demás.', 'info']
   };
 
   function show(text, state = 'info') {
     status.textContent = text;
     status.dataset.state = state;
     status.hidden = !text;
+  }
+  // The save status beside the editor's Save button.
+  function editorStatus(state) {
+    canvas.dispatchEvent(new CustomEvent(config.app + ':collab-status', {detail: {state}}));
   }
   async function api(path, {method = 'GET', body, headers = {}} = {}) {
     const h = new Headers(headers);
@@ -102,10 +107,11 @@
   async function save({name, bytes, saveAs}) {
     const data = new Uint8Array(bytes);
     const replace = file && !saveAs && name === file.name;
-    // While collaborating, the file is written automatically and the status shows the shared
-    // document's state; only failures are shown.
-    const quiet = collab && replace;
+    // Saving the opened file is automatic: its state is the editor's indicator, and only
+    // failures are also explained here.
+    const quiet = replace && (collab || alone);
     if (!quiet) show(replace ? 'Guardando…' : 'Guardando «' + name + '» en Drive…', 'pending');
+    if (replace) collab ? collab.file('saving') : editorStatus('saving');
     try {
       if (replace) {
         try {
@@ -118,6 +124,9 @@
           await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
         }
         file = await api('/nodes/' + encodeURIComponent(file.id));
+        if (collab) collab.file('saved');
+        else if (alone && dirty) autosaveAlone();
+        else editorStatus('saved');
       } else {
         const spaceId = file?.space_id || await personalSpace();
         const nodeId = await upload(data, {name, spaceId, parentId: file?.parent_id ?? null});
@@ -128,14 +137,62 @@
       }
       document.title = (file?.name || name) + ' · Santolv';
       if (!quiet) show('Guardado en Drive', 'saved');
+      else if (status.dataset.state === 'error') show('');
     } catch (error) {
+      if (replace) collab ? collab.file('error') : editorStatus('error');
       show(error.message, 'error');
     }
   }
+  // Edited alone (not shared): saved automatically a moment after the last change.
+  function autosaveAlone() {
+    clearTimeout(aloneTimer);
+    if (!alone || !file || !dirty) return;
+    editorStatus(navigator.onLine ? 'saving' : 'offline');
+    aloneTimer = setTimeout(() => { if (dirty) send('collab-save', {}); }, ALONE_AUTOSAVE_MS);
+  }
+
+  // The people editing the document with the user, by person (two tabs of one are one), in the
+  // colour the server gave them in this document.
+  function people(container, list) {
+    const byUser = new Map();
+    for (const peer of list) if (peer.user && !byUser.has(peer.user)) byUser.set(peer.user, peer);
+    const shown = [...byUser.values()];
+    const avatars = shown.slice(0, 4).map(peer => {
+      const name = peer.name || 'Otra persona';
+      const avatar = document.createElement('span');
+      avatar.className = 'office-person';
+      avatar.style.setProperty('--person', /^#[0-9a-f]{6}$/i.test(peer.color) ? peer.color : '#1a73e8');
+      avatar.textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+      avatar.title = name + ' está editando';
+      avatar.setAttribute('role', 'img');
+      avatar.setAttribute('aria-label', name + ' está editando');
+      return avatar;
+    });
+    if (shown.length > 4) {
+      const more = document.createElement('span');
+      more.className = 'office-person';
+      more.dataset.more = '';
+      more.textContent = '+' + (shown.length - 4);
+      more.title = shown.slice(4).map(peer => peer.name).join(', ');
+      avatars.push(more);
+    }
+    container.replaceChildren(...avatars);
+  }
+
   async function start() {
     me = await api('/me');
     window.SantolvShell?.account(me, {logout: async () => { await api('/auth/logout', {method: 'POST'}); window.SantolvShell?.sessionEnded(); location.replace('/'); }, switch: async () => { await api('/auth/logout', {method: 'POST'}); location.replace('/'); }});
     window.SantolvShell?.session(me.expires_at);
+    // Top bar: who else is here, and «Compartir».
+    const bar = document.createElement('div');
+    bar.className = 'office-bar';
+    const crowd = document.createElement('div');
+    crowd.className = 'office-people';
+    crowd.setAttribute('aria-label', 'Personas editando este documento');
+    bar.append(crowd);
+    document.querySelector('#santolv-topbar .shell-controls')?.prepend(bar);
+    window.SantolvShare?.mount({container: bar, file: () => file, api, notice: text => show(text, 'info')});
+
     const node = params.get('node');
     let bytes = null;
     if (node) {
@@ -160,19 +217,33 @@
         canvas,
         node: file.id,
         status: state => {
-          // Not shared after all: saving is the editor's own again.
-          if (state === 'unavailable' || state === 'stopped') collab = null;
+          if (state === 'unavailable') {
+            // Not shared after all: it is saved automatically on its own.
+            collab = null;
+            alone = true;
+            editorStatus(dirty ? 'saving' : 'saved');
+            autosaveAlone();
+          } else if (state === 'stopped' || state === 'revoked') {
+            collab = null;
+            editorStatus('');
+          }
           const [text, kind] = COLLAB_STATUS[state] || ['', 'info'];
-          show(text, kind);
+          if (text) show(text, kind);
         },
-        onSave: () => send('collab-save', {})
+        onSave: () => send('collab-save', {}),
+        onPeers: list => people(crowd, list)
       });
+    } else if (file) {
+      alone = true;
     }
     canvas.addEventListener(config.app + ':save', event => { saving = saving.then(() => save(event.detail || {})); });
     canvas.addEventListener(config.app + ':dirty', event => {
       dirty = Boolean(event.detail?.dirty);
-      if (dirty && !collab) show('Cambios sin guardar', 'dirty');
+      if (alone) autosaveAlone();
+      else if (dirty && !collab && !file) show('Cambios sin guardar', 'dirty');
     });
+    addEventListener('offline', () => { if (alone && dirty) editorStatus('offline'); });
+    addEventListener('online', autosaveAlone);
     canvas.addEventListener(config.app + ':failed', event => show('El editor no pudo iniciarse: ' + (event.detail?.error || 'error desconocido'), 'error'));
     // Collaborating, what the server stored is safe; only edits it has not confirmed would be lost.
     addEventListener('beforeunload', event => {

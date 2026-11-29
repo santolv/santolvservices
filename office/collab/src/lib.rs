@@ -12,16 +12,27 @@
 //!   edits and move other people's cursors).
 //! - [`LOCAL`]: the transaction origin of local edits, so undo only takes back the user's own
 //!   changes and remote changes are told apart.
+//! - [`presence`]: other people's carets, selections and pointers drawn the same way in every
+//!   editor, and the save status shown beside each editor's Save button.
 //!
 //! Events from the page (`<app>:collab-…`): `remote` `{bytes}` (an update to integrate), `replace`
 //! `{bytes}` (the server's document replaces the local one: another client seeded it first),
-//! `save` (write the file now: autosave). Events to the page: `opened` `{seed, sv}` (a document
-//! from the host is ready to collaborate; `seed` is its initial state), `local` `{bytes, sv}` (a
-//! local edit), `state` `{sv}` (after integrating), `missing` `{sv}` (an update arrived before
-//! one it depends on: ask the server again), `stopped` (another document was opened).
+//! `save` (write the file now: autosave), `peers` `{json}` (the others present and where they
+//! are), `status` `{state}` (the saving state the server confirms). Events to the page: `opened`
+//! `{seed, sv}` (a document from the host is ready to collaborate; `seed` is its initial state),
+//! `local` `{bytes, sv}` (a local edit), `state` `{sv}` (after integrating), `missing` `{sv}` (an
+//! update arrived before one it depends on: ask the server again), `presence` `{json}` (where this
+//! user is), `stopped` (another document was opened), `unavailable` (too large to share).
 
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
+pub mod presence;
+
+pub use presence::{Mark, Peer, SaveState};
 pub use yrs;
 
 /// The transaction origin of the user's own edits (and of undo/redo, which are tracked by it).
@@ -108,6 +119,12 @@ pub struct Page {
     target: web_sys::EventTarget,
     app: &'static str,
     inbox: Rc<RefCell<VecDeque<Inbound>>>,
+    /// The other people on this document and where they are (`<app>:collab-peers`).
+    peers: Rc<RefCell<Vec<Peer>>>,
+    /// The document's saving, as the page reports it (`<app>:collab-status`).
+    status: Rc<Cell<SaveState>>,
+    /// The presence last published, so an unchanged one is not sent again.
+    published: RefCell<String>,
     #[cfg(target_arch = "wasm32")]
     _listeners: Vec<wasm_bindgen::closure::Closure<dyn FnMut(web_sys::CustomEvent)>>,
 }
@@ -124,13 +141,34 @@ impl Page {
             .get_element_by_id(canvas)?
             .unchecked_into();
         let inbox: Rc<RefCell<VecDeque<Inbound>>> = Rc::default();
+        let peers: Rc<RefCell<Vec<Peer>>> = Rc::default();
+        let status: Rc<Cell<SaveState>> = Rc::default();
         let wake = Rc::new(wake);
         let mut listeners = Vec::new();
-        for kind in ["remote", "replace", "save"] {
+        for kind in ["remote", "replace", "save", "peers", "status"] {
             let inbox = inbox.clone();
             let wake = wake.clone();
+            let peers = peers.clone();
+            let status = status.clone();
             let listener = Closure::<dyn FnMut(web_sys::CustomEvent)>::new(
                 move |event: web_sys::CustomEvent| {
+                    let text = |key: &str| {
+                        js_sys::Reflect::get(&event.detail(), &key.into())
+                            .ok()
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default()
+                    };
+                    if kind == "peers" {
+                        let parsed = presence::parse_peers(&text("json"), &peers.borrow(), now_ms() as f64);
+                        *peers.borrow_mut() = parsed;
+                        wake();
+                        return;
+                    }
+                    if kind == "status" {
+                        status.set(SaveState::parse(&text("state")));
+                        wake();
+                        return;
+                    }
                     let bytes = || {
                         js_sys::Reflect::get(&event.detail(), &"bytes".into())
                             .ok()
@@ -160,6 +198,9 @@ impl Page {
             target,
             app,
             inbox,
+            peers,
+            status,
+            published: RefCell::default(),
             _listeners: listeners,
         })
     }
@@ -173,6 +214,39 @@ impl Page {
     /// What the page sent since the last call, in order.
     pub fn take(&self) -> Vec<Inbound> {
         self.inbox.borrow_mut().drain(..).collect()
+    }
+
+    /// The other people on this document now.
+    pub fn peers(&self) -> Vec<Peer> {
+        self.peers.borrow().clone()
+    }
+
+    /// The document's saving, as the page last reported it.
+    pub fn status(&self) -> SaveState {
+        self.status.get()
+    }
+
+    /// Publish where this user is (the editor's own terms; `null` when nowhere to show). Sent
+    /// only when it changed; the page limits how often it goes to the server.
+    pub fn publish(&self, state: &serde_json::Value) {
+        let json = state.to_string();
+        if *self.published.borrow() == json {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let detail = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&detail, &"json".into(), &json.as_str().into());
+            let init = web_sys::CustomEventInit::new();
+            init.set_detail(&detail);
+            if let Ok(event) = web_sys::CustomEvent::new_with_event_init_dict(
+                &format!("{}:collab-presence", self.app),
+                &init,
+            ) {
+                let _ = self.target.dispatch_event(&event);
+            }
+        }
+        *self.published.borrow_mut() = json;
     }
 
     /// Tell the page `<app>:collab-<kind>` with binary fields (`bytes`, `seed`, `sv`).

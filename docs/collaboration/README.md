@@ -184,9 +184,53 @@ instantánea completa y borraría el trabajo de los demás.
 | PdfCraft | `pdf.base` (el archivo inicial) y `chain`, la cadena de versiones (cada una es la actualización incremental que PdfCraft escribe al editar) | Dos versiones sobre la misma anterior: cuenta la primera según el orden del array (igual para todos) y el autor de la otra vuelve a aplicar sus ediciones encima; deshacer quita la última versión propia mientras sea la última |
 
 Límites: los documentos compartidos admiten hasta 64 MiB y cada mensaje 16 MiB. PdfCraft no comparte
-archivos de más de 12 MiB (ni cambios de ese tamaño): se editan y guardan como siempre, y la página
-lo indica. Los números de diapositiva y forma de DeckCraft son de cada copia (dos personas pueden
-elegir el mismo a la vez); el adaptador mantiene su propia correspondencia.
+archivos de más de 12 MiB (ni cambios de ese tamaño): se editan solos, se guardan automáticamente
+2,5 s después del último cambio, y la página lo indica. Los números de diapositiva y forma de
+DeckCraft son de cada copia (dos personas pueden elegir el mismo a la vez); el adaptador mantiene su
+propia correspondencia.
+
+### Presencia
+
+Cada editor publica dónde está su usuario (`<app>:collab-presence`, un objeto JSON en sus propios
+términos) solo cuando cambia; el cliente lo envía como `Awareness` (`0x03`) como mucho cada
+120 ms, y a quien llega nuevo se le contesta una vez. El servidor lo reparte únicamente a los
+miembros de la sala (que ya pasaron la comprobación de permisos), le añade la identidad (id de
+conexión, usuario, nombre) y el color de esa persona en ese documento, y no lo guarda: no forma
+parte del documento Yrs ni de su registro. Al desconectarse alguien, el servidor avisa (`left`) y
+sus marcas desaparecen.
+
+El color se asigna en la sala (`room::take_color`): el primero de 12 que no tenga nadie presente;
+las pestañas de una misma persona comparten el suyo. El dibujo es común (`office/collab`,
+`presence::paint`): por encima del documento y por debajo de menús y diálogos, sin recibir clics.
+La etiqueta con el nombre se ve mientras la persona actúa, se desvanece a los 3 s y vuelve al
+pasar el puntero por su marca.
+
+| Editor | Qué se publica | Cómo se muestra |
+|---|---|---|
+| WordCraft | Ancla y cursor como índices fijos de Yrs (bloque e índice) | Cursor de su color y su selección sombreada |
+| GridCraft | Hoja (id compartido), rangos, celda activa y si está escribiendo en ella | Contorno de la celda (doble mientras escribe) y del rango, en la hoja que se está viendo |
+| DeckCraft | Diapositiva, formas seleccionadas (ids compartidos) y, al editar texto, ancla y cursor como índices fijos | Contorno de las formas, cursor y selección de texto, en la diapositiva que se está viendo |
+| PdfCraft | Página y punto del puntero, normalizado a la página | Puntero de su color con su nombre |
+
+Los avatares de quienes están en el documento (uno por persona) se muestran en la barra superior
+junto a «Compartir» (`frontend/shared/office-host.js`).
+
+### Compartir y guardado
+
+«Compartir» es un único componente (`frontend/shared/office-share.js` y `office.css`), en la
+misma posición de la barra superior en los cuatro editores. Usa los permisos de Drive
+(`/nodes/{id}/grants`): solo quien gestiona el archivo ve y cambia con quién se comparte. Los
+botones de compartir propios de los editores no cambian.
+
+El guardado es siempre automático: en la suite no hay interruptor de autoguardado. Junto al botón
+de guardar de cada editor, `presence::save_status` muestra el estado que confirma el servidor
+(`<app>:collab-status`), con su anchura fija para que nada se mueva:
+
+- **Guardado:** el servidor ha confirmado y almacenado todas las operaciones, y no hay ninguna
+  escritura del archivo de Drive en curso ni fallida.
+- **Guardando…:** hay operaciones sin confirmar o se está escribiendo el archivo.
+- **Sin conexión:** no hay conexión con el servidor; los cambios esperan en la cola.
+- **Error al guardar:** el servidor rechazó una operación o falló la escritura del archivo.
 
 ## Pendiente
 

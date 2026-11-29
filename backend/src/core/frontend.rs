@@ -82,8 +82,12 @@ impl Frontend {
         .replace(
             "<!-- SANTOLV_OFFICE_HOST -->",
             concat!(
-                "<script>",
+                "<style>",
+                include_str!("../../../frontend/shared/office.css"),
+                "</style><script>",
                 include_str!("../../../frontend/shared/office-collab.js"),
+                "</script><script>",
+                include_str!("../../../frontend/shared/office-share.js"),
                 "</script><script>",
                 include_str!("../../../frontend/shared/office-host.js"),
                 "</script>"

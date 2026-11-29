@@ -74,9 +74,29 @@ pub struct Room {
     pub channel: broadcast::Sender<Broadcast>,
     queue: mpsc::Sender<Job>,
     members: AtomicUsize,
+    /// The colour of each person in the room (an index into `COLORS`) and their connections.
+    people: Mutex<HashMap<Uuid, (usize, usize)>>,
     /// Set when memory and storage may have diverged; members must reconnect.
     pub poisoned: AtomicBool,
 }
+
+/// The colour index least used by the people present (the first of them on a tie).
+fn free_color(taken: impl Iterator<Item = usize>) -> usize {
+    let mut used = [0usize; COLORS.len()];
+    for slot in taken {
+        used[slot % COLORS.len()] += 1;
+    }
+    (0..COLORS.len())
+        .min_by_key(|slot| (used[*slot], *slot))
+        .unwrap_or(0)
+}
+
+/// The colours that tell the people in a document apart (their carets, selections and avatars):
+/// legible under white text in light and dark themes.
+pub const COLORS: [&str; 12] = [
+    "#1a73e8", "#d93025", "#188038", "#e37400", "#9334e6", "#00897b", "#d81b60", "#5e35b1",
+    "#795548", "#3949ab", "#c2185b", "#689f38",
+];
 
 impl State {
     /// Change the document's size and the process-wide total with it.
@@ -136,10 +156,35 @@ impl Room {
             channel,
             queue,
             members: AtomicUsize::new(0),
+            people: Mutex::default(),
             poisoned: AtomicBool::new(false),
         };
         room.state.get_mut().resize(size);
         Ok((room, jobs))
+    }
+
+    /// The colour of `user` in this room while one of their connections is in it: the first one
+    /// no one else present has (they repeat only beyond `COLORS.len()` people). Every connection
+    /// that takes it gives it back with [`Self::release_color`].
+    pub fn take_color(&self, user: Uuid) -> &'static str {
+        let mut people = self.people.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((slot, connections)) = people.get_mut(&user) {
+            *connections += 1;
+            return COLORS[*slot];
+        }
+        let slot = free_color(people.values().map(|(slot, _)| *slot));
+        people.insert(user, (slot, 1));
+        COLORS[slot]
+    }
+
+    pub fn release_color(&self, user: Uuid) {
+        let mut people = self.people.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, connections)) = people.get_mut(&user) {
+            *connections -= 1;
+            if *connections == 0 {
+                people.remove(&user);
+            }
+        }
     }
 
     /// The update a client with this state vector is missing (all of it for an empty vector).
@@ -608,5 +653,20 @@ impl Drop for Membership {
                 rooms.remove(&room.node);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COLORS, free_color};
+
+    #[test]
+    fn each_person_gets_a_colour_no_one_present_has() {
+        assert_eq!(free_color([].into_iter()), 0);
+        assert_eq!(free_color([0, 1].into_iter()), 2);
+        assert_eq!(free_color([1].into_iter()), 0);
+        // Beyond the palette, the least repeated colour.
+        let all: Vec<usize> = (0..COLORS.len()).chain([0]).collect();
+        assert_eq!(free_color(all.into_iter()), 1);
     }
 }

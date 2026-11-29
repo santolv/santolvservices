@@ -152,6 +152,8 @@ async fn session(
 ) {
     let room = membership.room.clone();
     let connection = Uuid::new_v4();
+    // Each person's colour in this document (not their account colour: two people may share one).
+    peer.color = room.take_color(peer.user).to_owned();
     let (mut sink, mut stream) = socket.split();
     let (outbox, mut queue) = mpsc::channel::<Bytes>(OUTBOX);
     // A single writer owns the socket's sending half.
@@ -208,6 +210,7 @@ async fn session(
         }
         Err(error) => {
             forwarder.abort();
+            room.release_color(peer.user);
             send(protocol::error(error.1));
             send(Vec::new());
             let _ = writer.await;
@@ -338,6 +341,7 @@ async fn session(
         }
     };
     forwarder.abort();
+    room.release_color(peer.user);
     let left = json!({"connection": connection, "user": peer.user, "left": true});
     let _ = room.channel.send(Broadcast {
         from: connection,

@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index c76cd08..ae7c2ba 100644
+index c76cd08..5abb14b 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -46,7 +46,7 @@ dependencies = [
@@ -240,7 +240,15 @@ index c76cd08..ae7c2ba 100644
   "objc2-core-location",
   "objc2-foundation 0.2.2",
  ]
-@@ -5498,7 +5509,9 @@ dependencies = [
+@@ -5473,6 +5484,7 @@ dependencies = [
+  "proptest",
+  "rfd",
+  "rustix 1.1.6",
++ "santolv-office-collab",
+  "serde",
+  "serde_json",
+  "skrifa 0.44.0",
+@@ -5498,7 +5510,9 @@ dependencies = [
   "eframe",
   "egui",
   "js-sys",
@@ -250,7 +258,7 @@ index c76cd08..ae7c2ba 100644
   "serde_json",
   "wasm-bindgen-futures",
   "web-sys",
-@@ -6254,9 +6267,9 @@ dependencies = [
+@@ -6254,9 +6268,9 @@ dependencies = [
  
  [[package]]
  name = "redox_syscall"
@@ -262,7 +270,7 @@ index c76cd08..ae7c2ba 100644
  dependencies = [
   "bitflags 2.13.2",
  ]
-@@ -6768,6 +6781,16 @@ dependencies = [
+@@ -6768,6 +6782,18 @@ dependencies = [
   "winapi-util",
  ]
  
@@ -270,7 +278,9 @@ index c76cd08..ae7c2ba 100644
 +name = "santolv-office-collab"
 +version = "0.1.0"
 +dependencies = [
++ "egui",
 + "js-sys",
++ "serde_json",
 + "wasm-bindgen",
 + "web-sys",
 + "yrs",
@@ -279,7 +289,7 @@ index c76cd08..ae7c2ba 100644
  [[package]]
  name = "schannel"
  version = "0.1.29"
-@@ -7285,6 +7308,15 @@ dependencies = [
+@@ -7285,6 +7311,15 @@ dependencies = [
   "arrayvec",
  ]
  
@@ -295,7 +305,7 @@ index c76cd08..ae7c2ba 100644
  [[package]]
  name = "smallvec"
  version = "1.16.2"
-@@ -7326,7 +7358,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -7326,7 +7361,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "0512da38f5e2b31201a93524adb8d3136276fa4fe4aafab4e1f727a82b534cc0"
  dependencies = [
   "bitflags 2.13.2",
@@ -304,7 +314,7 @@ index c76cd08..ae7c2ba 100644
   "calloop-wayland-source 0.4.1",
   "cursor-icon",
   "libc",
-@@ -8966,7 +8998,7 @@ dependencies = [
+@@ -8966,7 +9001,7 @@ dependencies = [
   "libc",
   "memmap2",
   "ndk",
@@ -313,7 +323,7 @@ index c76cd08..ae7c2ba 100644
   "objc2-app-kit 0.2.2",
   "objc2-foundation 0.2.2",
   "objc2-ui-kit 0.2.2",
-@@ -9272,6 +9304,24 @@ dependencies = [
+@@ -9272,6 +9307,24 @@ dependencies = [
   "synstructure",
  ]
  
@@ -369,10 +379,10 @@ index ad5b622..3d09324 100644
  js-sys = "0.3"
 diff --git a/apps/pdfcraft-web/src/collab.rs b/apps/pdfcraft-web/src/collab.rs
 new file mode 100644
-index 0000000..20741e1
+index 0000000..955dce6
 --- /dev/null
 +++ b/apps/pdfcraft-web/src/collab.rs
-@@ -0,0 +1,673 @@
+@@ -0,0 +1,726 @@
 +//! Real-time collaboration (Santolv Services) for the document the host opened.
 +//!
 +//! A PDF is edited as a chain of versions: PdfCraft saves an edit as an incremental update, the
@@ -406,7 +416,7 @@ index 0000000..20741e1
 +#[cfg(target_arch = "wasm32")]
 +use santolv_office_collab::yrs::updates::encoder::Encode;
 +#[cfg(target_arch = "wasm32")]
-+use santolv_office_collab::{Inbound, Page};
++use santolv_office_collab::{Inbound, Mark, Page, SaveState};
 +
 +const REMOTE: &str = "santolv-remote";
 +/// The largest file shared (the collaboration server takes frames of up to 16 MiB).
@@ -432,18 +442,24 @@ index 0000000..20741e1
 +    doc: Option<DocId>,
 +    mirror: Option<Mirror>,
 +    stopped: bool,
++    /// Too large to share: edited alone, and saved automatically when the page asks.
++    alone: bool,
 +}
 +
 +#[cfg(target_arch = "wasm32")]
 +impl Collab {
 +    pub fn connect(canvas: &str, ctx: egui::Context) -> Option<Self> {
 +        let page = Page::connect("pdfcraft", canvas, move || ctx.request_repaint())?;
-+        Some(Self { page, doc: None, mirror: None, stopped: false })
++        Some(Self { page, doc: None, mirror: None, stopped: false, alone: false })
 +    }
 +
 +    /// Exchange this frame's changes with the page. Returns whether the document changed.
 +    pub fn frame(&mut self, app: &mut PdfCraftApp) -> bool {
 +        if self.stopped {
++            // Edited alone, saving is still automatic: the page asks for it after each change.
++            if self.alone && self.page.take().contains(&Inbound::Save) {
++                app.run_command("file.save");
++            }
 +            return false;
 +        }
 +        let id = match self.doc {
@@ -455,6 +471,7 @@ index 0000000..20741e1
 +                if bytes.len() > MAX_SHARED {
 +                    note("the file is too large to edit together");
 +                    self.stopped = true;
++                    self.alone = true;
 +                    self.page.post("unavailable", &[]);
 +                    return false;
 +                }
@@ -480,7 +497,8 @@ index 0000000..20741e1
 +        // This frame's own edits first: what arrives next is built on them.
 +        if !mirror.capture(app) {
 +            self.stopped = true;
-+            self.page.post("unavailable", &[]);
++            self.alone = true;
++                    self.page.post("unavailable", &[]);
 +            return false;
 +        }
 +        for message in self.page.take() {
@@ -508,6 +526,45 @@ index 0000000..20741e1
 +            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
 +        }
 +        changed
++    }
++
++    /// The document's saving, as the suite reports it.
++    pub fn status(&self) -> SaveState {
++        if self.alone || (self.mirror.is_some() && !self.stopped) { self.page.status() } else { SaveState::Hidden }
++    }
++
++    /// Where this user is, for the others: the page under their pointer and the point on it
++    /// (sent only when it changes; never part of the document).
++    pub fn publish(&self, app: &PdfCraftApp, ctx: &egui::Context) {
++        let Some(id) = self.doc.filter(|_| self.mirror.is_some() && !self.stopped) else { return };
++        let round = |x: f32| (x * 1000.0).round() / 1000.0;
++        let state = match pdfcraft_ui_egui::pointer_on_page(app, ctx, id) {
++            Some((page, u, v)) => serde_json::json!({"p": page, "m": [round(u), round(v)]}),
++            None => serde_json::json!({}),
++        };
++        self.page.publish(&state);
++    }
++
++    /// Draw where the other people are on the pages (after the app drew its frame).
++    pub fn paint(&self, app: &PdfCraftApp, painter: &egui::Painter) {
++        let Some(id) = self.doc.filter(|_| self.mirror.is_some() && !self.stopped) else { return };
++        let peers = self.page.peers();
++        let mut marks = Vec::new();
++        let mut area = None;
++        for peer in &peers {
++            let at = (|| {
++                let page = usize::try_from(peer.state.get("p")?.as_u64()?).ok()?;
++                let m = peer.state.get("m")?;
++                let (u, v) = (m.get(0)?.as_f64()? as f32, m.get(1)?.as_f64()? as f32);
++                pdfcraft_ui_egui::page_point(app, id, page, u, v)
++            })();
++            let Some((view, point)) = at else { continue };
++            area = Some(view);
++            marks.push((peer, Mark { pointer: Some(point), ..Mark::default() }));
++        }
++        if let Some(area) = area {
++            santolv_office_collab::presence::paint(painter, area, &marks);
++        }
 +    }
 +}
 +
@@ -1034,16 +1091,22 @@ index 0000000..20741e1
 +
 +    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
 +        self.app.logic(ctx, frame);
-+        if let Some(collab) = &mut self.collab
-+            && collab.frame(&mut self.app)
-+        {
-+            // Other people's changes arrived after this frame was prepared: draw again.
-+            ctx.request_repaint();
++        if let Some(collab) = &mut self.collab {
++            if collab.frame(&mut self.app) {
++                // Other people's changes arrived after this frame was prepared: draw again.
++                ctx.request_repaint();
++            }
++            collab.publish(&self.app, ctx);
++            self.app.hosted_save = Some(collab.status());
 +        }
 +    }
 +
 +    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
 +        self.app.ui(ui, frame);
++        // Santolv Services: where the other people are on the pages.
++        if let Some(collab) = &self.collab {
++            collab.paint(&self.app, ui.painter());
++        }
 +    }
 +}
 diff --git a/apps/pdfcraft-web/src/main.rs b/apps/pdfcraft-web/src/main.rs
@@ -1108,19 +1171,60 @@ index 49c5bc7..afe930e 100644
          Ok(cx.prepared)
      }
  
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index d77cd62..913b9a3 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -22,6 +22,8 @@ craft-i18n = { workspace = true }
+ craft-quit = { workspace = true, features = ["egui"] }
+ pdfcraft-fonts = { workspace = true }
+ pdfcraft-engine = { workspace = true }
++# Santolv Services: the save status and other people's presence, shared by the suite's editors.
++santolv-office-collab = { path = "../../santolv/collab" }
+ pdfcraft-cos = { workspace = true }
+ pdfcraft-content = { workspace = true }
+ pdfcraft-ocr = { workspace = true }
 diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
-index d74ed94..4c8dd0e 100644
+index d74ed94..74e35c7 100644
 --- a/crates/ui-egui/src/app.rs
 +++ b/crates/ui-egui/src/app.rs
-@@ -206,6 +206,8 @@ impl PdfCraftApp {
+@@ -206,6 +206,9 @@ impl PdfCraftApp {
              os_events: None,
              host_save: None,
              host_dirty: None,
 +            collaborating: false,
 +            collab_undo: None,
++            hosted_save: None,
              close_request: None,
              save_prompt_button: Default::default(),
              save_prompt_seen: false,
+diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
+index 689c847..acccee9 100644
+--- a/crates/ui-egui/src/chrome.rs
++++ b/crates/ui-egui/src/chrome.rs
+@@ -784,13 +784,21 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+                         if icons::button(ui, "save", 32.0, false, &tip).clicked() {
+                             app.run_command("file.save");
+                         }
++                        // Santolv Services: the save status beside the Save button, as the suite
++                        // reports it.
++                        if let Some(state) = app.hosted_save {
++                            ui.add_space(4.0);
++                            santolv_office_collab::presence::save_status(ui, state, theme::medium(12.0), Tokens::get(ui.ctx()).text_muted);
++                            ui.add_space(4.0);
++                        }
+                         let tip = crate::commands::command_tip(ui.ctx(), tl!("Document properties ({key})"), "file.properties");
+                         if icons::button(ui, "info", 32.0, false, &tip).clicked() {
+                             app.dialog = Some(Dialog::Properties(PropsTab::Description));
+                         }
+                     });
+                     ui.add_space(8.0);
+-                    let search_w = (left - MODE_BAR_RIGHT).clamp(0.0, 260.0);
++                    let status_w = if app.hosted_save.is_some() { 125.0 } else { 0.0 };
++                    let search_w = (left - MODE_BAR_RIGHT - status_w).clamp(0.0, 260.0);
+                     let opened = if search_w >= MODE_BAR_SEARCH_MIN {
+                         widgets::search_box(ui, tl!("Find tools and commands"), search_w).clicked()
+                     } else {
 diff --git a/crates/ui-egui/src/editing.rs b/crates/ui-egui/src/editing.rs
 index 3b641e8..9af65f5 100644
 --- a/crates/ui-egui/src/editing.rs
@@ -1164,10 +1268,10 @@ index 3b641e8..9af65f5 100644
              let doc = self.session.get(id)?;
              let images = doc.page_images(s.page);
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 3ab85e0..fe2f03c 100644
+index 3ab85e0..64649c4 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -580,6 +580,12 @@ pub struct PdfCraftApp {
+@@ -580,6 +580,15 @@ pub struct PdfCraftApp {
      pub host_save: Option<HostSaveFn>,
      /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).
      pub host_dirty: Option<HostDirtyFn>,
@@ -1177,6 +1281,34 @@ index 3ab85e0..fe2f03c 100644
 +    /// this user's own change.
 +    pub collaborating: bool,
 +    pub collab_undo: Option<bool>,
++    /// Hosted by Santolv Services: saving is always automatic, and the toolbar shows its state
++    /// (from the suite) beside the Save button.
++    pub hosted_save: Option<santolv_office_collab::SaveState>,
      /// A pending "save changes?" question (closing a dirty tab or quitting).
      pub close_request: Option<CloseRequest>,
      /// The button of the "save changes?" question the keyboard has chosen; Save when it opens.
+@@ -874,3 +883,24 @@ pub struct PdfCraftApp {
+     /// An absolute GoToR target waiting for approval, before any target-file I/O (#1364).
+     pub pending_remote_link: Option<PendingRemoteLink>,
+ }
++
++/// Santolv Services: where this user's pointer is on a page of document `id` (as it is shown in
++/// the active tab): `(page, u, v)`, normalised to the page. `None` off the pages.
++pub fn pointer_on_page(app: &PdfCraftApp, ctx: &egui::Context, id: DocId) -> Option<(usize, f32, f32)> {
++    let view = app.active.and_then(|i| app.views.get(i)).filter(|v| v.id == id)?;
++    let p = ctx.pointer_hover_pos()?;
++    if !view.viewport_rect().contains(p) {
++        return None;
++    }
++    let (page, _) = view.visible_page_rects().into_iter().find(|(_, r)| r.contains(p))?;
++    let (u, v) = view.page_xform(page)?.screen_to_norm(p);
++    Some((page, u, v))
++}
++
++/// Santolv Services: where a normalised point of a page of document `id` is on screen, with the
++/// document area. `None` when that page is not on screen.
++pub fn page_point(app: &PdfCraftApp, id: DocId, page: usize, u: f32, v: f32) -> Option<(egui::Rect, egui::Pos2)> {
++    let view = app.active.and_then(|i| app.views.get(i)).filter(|v| v.id == id)?;
++    let xf = view.page_xform(page)?;
++    Some((view.viewport_rect(), xf.norm_to_screen(u.clamp(0.0, 1.0), v.clamp(0.0, 1.0))))
++}

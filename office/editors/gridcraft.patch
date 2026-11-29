@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 92451aa..26ba6ee 100644
+index 92451aa..3f2d30b 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -225,6 +225,15 @@ dependencies = [
@@ -49,7 +49,15 @@ index 92451aa..26ba6ee 100644
  
  [[package]]
  name = "fax"
-@@ -2225,11 +2251,14 @@ dependencies = [
+@@ -2206,6 +2232,7 @@ dependencies = [
+  "gridcraft-xlsx",
+  "image",
+  "log",
++ "santolv-office-collab",
+  "serde",
+  "serde_json",
+  "skrifa",
+@@ -2225,11 +2252,14 @@ dependencies = [
   "craft-web-host",
   "eframe",
   "egui",
@@ -64,7 +72,7 @@ index 92451aa..26ba6ee 100644
   "serde_json",
   "wasm-bindgen",
   "wasm-bindgen-futures",
-@@ -2305,6 +2334,12 @@ dependencies = [
+@@ -2305,6 +2335,12 @@ dependencies = [
   "smallvec",
  ]
  
@@ -77,7 +85,7 @@ index 92451aa..26ba6ee 100644
  [[package]]
  name = "hashbrown"
  version = "0.15.5"
-@@ -4537,6 +4572,16 @@ dependencies = [
+@@ -4537,6 +4573,18 @@ dependencies = [
   "winapi-util",
  ]
  
@@ -85,7 +93,9 @@ index 92451aa..26ba6ee 100644
 +name = "santolv-office-collab"
 +version = "0.1.0"
 +dependencies = [
++ "egui",
 + "js-sys",
++ "serde_json",
 + "wasm-bindgen",
 + "web-sys",
 + "yrs",
@@ -94,7 +104,7 @@ index 92451aa..26ba6ee 100644
  [[package]]
  name = "schannel"
  version = "0.1.29"
-@@ -4991,6 +5036,15 @@ dependencies = [
+@@ -4991,6 +5039,15 @@ dependencies = [
   "version_check",
  ]
  
@@ -110,7 +120,7 @@ index 92451aa..26ba6ee 100644
  [[package]]
  name = "smallvec"
  version = "1.16.2"
-@@ -6739,6 +6793,24 @@ dependencies = [
+@@ -6739,6 +6796,24 @@ dependencies = [
   "synstructure",
  ]
  
@@ -164,10 +174,10 @@ index 09c6d7e..736f24a 100644
  eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
 diff --git a/apps/gridcraft-web/src/collab.rs b/apps/gridcraft-web/src/collab.rs
 new file mode 100644
-index 0000000..f056bb4
+index 0000000..960a9c1
 --- /dev/null
 +++ b/apps/gridcraft-web/src/collab.rs
-@@ -0,0 +1,709 @@
+@@ -0,0 +1,799 @@
 +//! Real-time collaboration (Santolv Services): a Yrs document mirroring the open workbook's
 +//! inputs, kept in step with the engine in both directions on every frame.
 +//!
@@ -195,6 +205,12 @@ index 0000000..f056bb4
 +
 +use gridcraft_engine::Session;
 +use gridcraft_core::{CellRef, Value};
++
++/// The largest row and column a sheet has (presence from others is kept inside it).
++#[cfg(any(target_arch = "wasm32", test))]
++const MAX_ROW: u32 = 1_048_575;
++#[cfg(any(target_arch = "wasm32", test))]
++const MAX_COL: u32 = 16_383;
 +use gridcraft_model::{Cell, CellStore, Sheet, Workbook};
 +use santolv_office_collab::yrs::types::{Event, Events, PathSegment};
 +use santolv_office_collab::yrs::undo::Options as UndoOptions;
@@ -206,7 +222,7 @@ index 0000000..f056bb4
 +};
 +use santolv_office_collab::LOCAL;
 +#[cfg(target_arch = "wasm32")]
-+use santolv_office_collab::{Inbound, Page};
++use santolv_office_collab::{Inbound, Mark, Page, SaveState};
 +use serde_json::Value as Json;
 +
 +const REMOTE: &str = "santolv-remote";
@@ -292,6 +308,44 @@ index 0000000..f056bb4
 +            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
 +        }
 +        requests
++    }
++
++    /// Where this user is, for the others (sent only when it changes; never part of the document).
++    pub fn publish(&self, session: &Session, editing: bool) {
++        if let Some(mirror) = self.mirror.as_ref().filter(|_| !self.stopped) {
++            self.page.publish(&mirror.presence(session, editing));
++        }
++    }
++
++    /// The document's saving, as the suite reports it.
++    pub fn status(&self) -> SaveState {
++        if self.stopped { SaveState::Hidden } else { self.page.status() }
++    }
++
++    /// Outline the cells other people have selected or are editing (after the app drew its frame).
++    pub fn paint(&self, app: &gridcraft_ui_egui::SheetApp, painter: &egui::Painter) {
++        let Some(mirror) = self.mirror.as_ref().filter(|_| !self.stopped) else { return };
++        let peers = self.page.peers();
++        let mut marks = Vec::new();
++        let mut area = None;
++        for peer in &peers {
++            let Some((ranges, active, editing)) = mirror.position(&app.session, &peer.state) else { continue };
++            let Some((cells, rects, cell)) = gridcraft_ui_egui::peer_cells(app, &ranges, active) else { continue };
++            area = Some(cells);
++            // The active cell first: the name tag sits on it. A selection of several cells is
++            // tinted; a cell being edited gets a second, inner outline.
++            let mut outline = vec![cell];
++            if editing {
++                outline.push(cell.shrink(2.0));
++            }
++            let several = ranges.len() > 1 || ranges.first().is_some_and(|r| r.start != r.end);
++            outline.extend(rects.iter().copied().filter(|r| several && *r != cell));
++            let fill = if several { rects } else { Vec::new() };
++            marks.push((peer, Mark { fill, outline, ..Mark::default() }));
++        }
++        if let Some(area) = area {
++            santolv_office_collab::presence::paint(painter, area, &marks);
++        }
 +    }
 +}
 +
@@ -476,6 +530,37 @@ index 0000000..f056bb4
 +
 +    fn state(&self) -> Vec<u8> {
 +        self.doc.transact().encode_state_as_update_v1(&Default::default())
++    }
++
++    #[cfg(any(target_arch = "wasm32", test))]
++    /// Where this user is, for the others: the sheet (its shared id), the selected ranges, the
++    /// active cell and whether they are typing in it.
++    fn presence(&self, session: &Session, editing: bool) -> Json {
++        let Ok(doc) = session.doc() else { return serde_json::json!({}) };
++        let Some(id) = self.ids.get(doc.wb.active_sheet()) else { return serde_json::json!({}) };
++        let sel = &doc.selection;
++        let ranges: Vec<[u32; 4]> = sel.ranges.iter().take(8).map(|r| [r.start.row, r.start.col, r.end.row, r.end.col]).collect();
++        serde_json::json!({"s": id.as_ref(), "r": ranges, "c": [sel.active.row, sel.active.col], "e": editing})
++    }
++
++    #[cfg(any(target_arch = "wasm32", test))]
++    /// Another person's selection, when they are on the sheet this user is looking at.
++    fn position(&self, session: &Session, state: &Json) -> Option<(Vec<gridcraft_core::RangeRef>, CellRef, bool)> {
++        let doc = session.doc().ok()?;
++        if self.ids.get(doc.wb.active_sheet())?.as_ref() != state.get("s")?.as_str()? {
++            return None;
++        }
++        let number = |v: &Json| v.as_u64().and_then(|n| u32::try_from(n).ok());
++        let cell = |row: &Json, col: &Json| Some(CellRef { row: number(row)?.min(MAX_ROW), col: number(col)?.min(MAX_COL) });
++        let ranges = state
++            .get("r")?
++            .as_array()?
++            .iter()
++            .take(8)
++            .filter_map(|r| Some(gridcraft_core::RangeRef { start: cell(r.get(0)?, r.get(1)?)?, end: cell(r.get(2)?, r.get(3)?)? }))
++            .collect();
++        let active = state.get("c")?;
++        Some((ranges, cell(active.get(0)?, active.get(1)?)?, state.get("e").and_then(Json::as_bool).unwrap_or(false)))
 +    }
 +
 +    #[cfg(target_arch = "wasm32")]
@@ -835,6 +920,21 @@ index 0000000..f056bb4
 +    }
 +
 +    #[test]
++    fn a_persons_selection_shows_on_the_sheet_they_are_on() {
++        let (mut a, seed) = Peer::seeding();
++        let b = Peer::joining(&seed);
++        let published = b.mirror.presence(&b.session, true);
++        let (ranges, active, editing) = a.mirror.position(&a.session, &published).unwrap();
++        assert_eq!(active, b.session.doc().unwrap().selection.active);
++        assert_eq!(ranges, b.session.doc().unwrap().selection.ranges);
++        assert!(editing);
++        // On another sheet, nothing of them shows.
++        a.run("home.insertSheet", json!({}));
++        assert_eq!(a.mirror.position(&a.session, &published), None);
++        assert_eq!(a.mirror.position(&a.session, &json!({})), None);
++    }
++
++    #[test]
 +    fn sheets_added_at_once_both_stay_once() {
 +        let (mut a, seed) = Peer::seeding();
 +        let mut b = Peer::joining(&seed);
@@ -891,7 +991,7 @@ index 823a68e..579378b 100644
  mod host;
  #[cfg(any(target_arch = "wasm32", test))]
 diff --git a/apps/gridcraft-web/src/web.rs b/apps/gridcraft-web/src/web.rs
-index 1108c4c..42c5824 100644
+index 1108c4c..6dce7ff 100644
 --- a/apps/gridcraft-web/src/web.rs
 +++ b/apps/gridcraft-web/src/web.rs
 @@ -100,7 +100,9 @@ pub fn start() {
@@ -913,13 +1013,15 @@ index 1108c4c..42c5824 100644
  }
  
  fn local_storage() -> Option<web_sys::Storage> {
-@@ -158,6 +161,19 @@ impl eframe::App for WebShell {
+@@ -158,6 +161,21 @@ impl eframe::App for WebShell {
              });
          }
          self.app.logic(ctx);
 +        if let Some(collab) = &mut self.collab {
 +            self.app.session.collaborating = true;
 +            let requests = collab.frame(&mut self.app.session);
++            collab.publish(&self.app.session, self.app.editor.is_some());
++            self.app.hosted_save = Some(collab.status());
 +            if requests.repaint {
 +                ctx.request_repaint();
 +            }
@@ -933,6 +1035,17 @@ index 1108c4c..42c5824 100644
          // Store changed preferences straight away: a reload or closed tab runs no exit code (#1562).
          let changed = self.prefs.changed(&self.app);
          if !changed.is_empty() {
+@@ -181,6 +199,10 @@ impl eframe::App for WebShell {
+ 
+     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+         self.app.ui(ui);
++        // Santolv Services: the cells other people have selected or are editing.
++        if let Some(collab) = &self.collab {
++            collab.paint(&self.app, ui.painter());
++        }
+         if let Some(bridge) = &self.bridge {
+             bridge.sync(&mut self.app);
+         }
 diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
 index 5897952..018e085 100644
 --- a/crates/engine/src/lib.rs
@@ -990,3 +1103,93 @@ index 5897952..018e085 100644
      pub fn run(&mut self, id: &str, params: Json) -> std::result::Result<Json, String> {
          self.execute(id, params).map_err(|e| e.to_string())
      }
+diff --git a/crates/ui-egui/Cargo.toml b/crates/ui-egui/Cargo.toml
+index 1a1c2a9..58acdb1 100644
+--- a/crates/ui-egui/Cargo.toml
++++ b/crates/ui-egui/Cargo.toml
+@@ -13,6 +13,8 @@ workspace = true
+ # craft-libs dependency uses (see the root Cargo.toml).
+ craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "6e03f65bf45181db77ba6229716e6624db9eb25b" }
+ gridcraft-engine = { workspace = true }
++# Santolv Services: the save status and other people's presence, shared by the suite's editors.
++santolv-office-collab = { path = "../../santolv/collab" }
+ gridcraft-chart = { workspace = true }
+ # `monochrome_emoji_fonts` restores the Noto Emoji and emoji-icon faces that 0.37 moved behind
+ # this feature. The UI draws ✕, ◀, ↘ and 📋 as text; without these faces the strict kittest
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index 94b6b01..ed8a931 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -32,6 +32,7 @@ impl SheetApp {
+             session,
+             ui: UiState::default(),
+             chrome: Chrome::default(),
++            hosted_save: None,
+             views: HashMap::new(),
+             editor: None,
+             text_box_editor: None,
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index f2bcf3c..783a2b9 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -223,6 +223,9 @@ pub struct SheetApp {
+     pub ui: UiState,
+     /// The window chrome to draw (see [`Chrome`]).
+     pub chrome: Chrome,
++    /// Hosted by Santolv Services: saving is always automatic, so the title bar shows its state
++    /// (from the suite) instead of the AutoSave switch.
++    pub hosted_save: Option<santolv_office_collab::SaveState>,
+     /// Scroll position per (window id, sheet uid): each sheet keeps its own when sheets are
+     /// inserted, deleted or moved.
+     pub views: HashMap<(u64, u64), SheetView>,
+@@ -337,3 +340,17 @@ pub fn clean_error(e: &str) -> String {
+ pub fn cell(r: u32, c: u32) -> CellRef {
+     CellRef::new(r, c)
+ }
++
++/// Santolv Services: where another person's selection is on the active sheet's grid, on screen:
++/// the cells area, their selected ranges and their active cell. `None` while no grid is drawn.
++pub fn peer_cells(
++    app: &SheetApp,
++    ranges: &[gridcraft_engine::core::RangeRef],
++    active: gridcraft_engine::core::CellRef,
++) -> Option<(egui::Rect, Vec<egui::Rect>, egui::Rect)> {
++    let sh = app.session.active().and_then(|d| d.wb.active())?;
++    let area = app.grid.rect?;
++    let geo = grid::Geo::new(sh, area, app.view().scroll);
++    let rects = ranges.iter().map(|range| geo.mirror_rect(geo.range_rect(sh, *range))).collect();
++    Some((app.grid.cells_rect.unwrap_or(area), rects, geo.screen_cell_rect(sh, active)))
++}
+diff --git a/crates/ui-egui/src/ribbon/title_bar.rs b/crates/ui-egui/src/ribbon/title_bar.rs
+index 29bd4f2..9e1c23b 100644
+--- a/crates/ui-egui/src/ribbon/title_bar.rs
++++ b/crates/ui-egui/src/ribbon/title_bar.rs
+@@ -47,6 +47,8 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
+         }
+         ui.horizontal_centered(|ui| {
+             ui.add_space(TITLE_LEFT_PAD);
++            // Hosted by Santolv Services, saving is always automatic: no AutoSave switch.
++            if app.hosted_save.is_none() {
+             // AutoSave toggle (saves after each change when the workbook has a file).
+             ui.label(egui::RichText::new(app.ui.language.tr("AutoSave")).font(theme::ui_font(12.5)).color(t.text_dim));
+             let on = app.ui.autosave;
+@@ -59,6 +61,7 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
+                 app.toggle_autosave();
+             }
+             ui.add_space(6.0);
++            }
+             let __k = icon_button(ui, Icon::Home, t.text_dim, "Home", vec2(26.0, ch));
+             control_keytip(app, ui, &__k, "start");
+             if __k.clicked() {
+@@ -118,6 +121,11 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
+                     app.print_now(json!({}));
+                 }
+             });
++            // Santolv Services: the save status beside the Save button, as the suite reports it.
++            if let Some(state) = app.hosted_save {
++                ui.add_space(8.0);
++                santolv_office_collab::presence::save_status(ui, state, theme::ui_font(12.5), t.text_dim);
++            }
+             let left_end = ui.min_rect().right();
+             let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                 ui.add_space(8.0);

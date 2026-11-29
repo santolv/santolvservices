@@ -18,7 +18,8 @@
 .office-share h3{margin:18px 0 6px;font-size:12px;font-weight:600;color:var(--ui-muted,#6e6e73)}
 .office-share-form{display:flex;gap:8px}
 .office-share input,.office-share select{box-sizing:border-box;height:34px;padding:0 10px;border:1px solid var(--ui-line,#d2d2d7);border-radius:8px;background:var(--ui-canvas,#fff);color:inherit;font:inherit}
-.office-share input{flex:1;min-width:0}
+.office-share .office-share-form input{flex:1 1 auto;width:auto;min-width:0}
+.office-share :is(.office-share-form,.office-share-list) .santolv-select{flex:0 0 112px;width:112px;min-width:0}
 .office-share :is(input,select,button):focus-visible{outline:3px solid #1687ff66;outline-offset:1px}
 .office-share button{height:34px;padding:0 14px;border:0;border-radius:8px;font:600 13px/1 system-ui,sans-serif;cursor:pointer}
 .office-share button:disabled,.office-share :is(input,select):disabled{opacity:.45;cursor:default}

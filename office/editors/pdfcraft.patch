@@ -1,0 +1,1182 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index c76cd08..ae7c2ba 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -46,7 +46,7 @@ dependencies = [
+  "accesskit",
+  "accesskit_consumer",
+  "hashbrown 0.17.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+  "objc2-ui-kit 0.2.2",
+ ]
+@@ -60,7 +60,7 @@ dependencies = [
+  "accesskit",
+  "accesskit_consumer",
+  "hashbrown 0.17.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-app-kit 0.2.2",
+  "objc2-foundation 0.2.2",
+ ]
+@@ -258,6 +258,15 @@ dependencies = [
+  "x11rb",
+ ]
+ 
++[[package]]
++name = "arc-swap"
++version = "1.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "arrayref"
+ version = "0.3.9"
+@@ -601,7 +610,7 @@ version = "0.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2c132eebf10f5cad5289222520a4a058514204aed6d791f1cf4fe8088b82d15f"
+ dependencies = [
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+ ]
+ 
+ [[package]]
+@@ -903,14 +912,13 @@ dependencies = [
+ 
+ [[package]]
+ name = "calloop"
+-version = "0.14.4"
++version = "0.14.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4dbf9978365bac10f54d1d4b04f7ce4427e51f71d61f2fe15e3fed5166474df7"
++checksum = "43b32313e937c8721c9d17ee9bf60699a6402b4b7c2cb6ac1bee0ffcaa4b4e5e"
+ dependencies = [
+  "bitflags 2.13.2",
+  "polling",
+  "rustix 1.1.6",
+- "slab",
+  "tracing",
+ ]
+ 
+@@ -932,7 +940,7 @@ version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "138efcf0940a02ebf0cc8d1eff41a1682a46b431630f4c52450d6265876021fa"
+ dependencies = [
+- "calloop 0.14.4",
++ "calloop 0.14.5",
+  "rustix 1.1.6",
+  "wayland-backend",
+  "wayland-client",
+@@ -1111,9 +1119,9 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+ 
+ [[package]]
+ name = "combine"
+-version = "4.6.8"
++version = "4.6.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
++checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
+ dependencies = [
+  "bytes",
+  "memchr",
+@@ -2697,6 +2705,9 @@ name = "fastrand"
+ version = "2.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++dependencies = [
++ "getrandom 0.4.3",
++]
+ 
+ [[package]]
+ name = "fax"
+@@ -4061,7 +4072,7 @@ dependencies = [
+  "bitflags 2.13.2",
+  "libc",
+  "plain",
+- "redox_syscall 0.9.4",
++ "redox_syscall 0.9.5",
+ ]
+ 
+ [[package]]
+@@ -4462,9 +4473,9 @@ checksum = "cdb91bdd390c7ce1a8607f35f3ca7151b65afc0ff5ff3b34fa350f7d7c7e4310"
+ 
+ [[package]]
+ name = "objc2"
+-version = "0.5.2"
++version = "0.5.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "46a785d4eeff09c14c487497c162e92766fbb3e4059a71840cecc03d9a50b804"
++checksum = "19d5490aaf8f1d7cf7688dfa9b0ce07900e168852c45cd2c03f534dfd27cfd0b"
+ dependencies = [
+  "objc-sys",
+  "objc2-encode",
+@@ -4488,7 +4499,7 @@ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+  "libc",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-core-data",
+  "objc2-core-image",
+  "objc2-foundation 0.2.2",
+@@ -4517,7 +4528,7 @@ checksum = "74dd3b56391c7a0596a295029734d3c1c5e7e510a4cb30245f8221ccea96b009"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-core-location",
+  "objc2-foundation 0.2.2",
+ ]
+@@ -4529,7 +4540,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a5ff520e9c33812fd374d8deecef01d4a840e7b41862d849513de77e44aa4889"
+ dependencies = [
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+ ]
+ 
+@@ -4541,7 +4552,7 @@ checksum = "617fbf49e071c178c0b24c080767db52958f716d9eabdf0890523aeae54773ef"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+ ]
+ 
+@@ -4576,7 +4587,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "55260963a527c99f1819c4f8e3b47fe04f9650694ef348ffd2227e8196d34c80"
+ dependencies = [
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+  "objc2-metal 0.2.2",
+ ]
+@@ -4588,7 +4599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "000cfee34e683244f284252ee206a27953279d370e309649dc3ee317b37e5781"
+ dependencies = [
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-contacts",
+  "objc2-foundation 0.2.2",
+ ]
+@@ -4609,7 +4620,7 @@ dependencies = [
+  "block2 0.5.1",
+  "dispatch",
+  "libc",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+ ]
+ 
+ [[package]]
+@@ -4642,7 +4653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a1a1ae721c5e35be65f01a03b6d2ac13a54cb4fa70d8a5da293d7b0020261398"
+ dependencies = [
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-app-kit 0.2.2",
+  "objc2-foundation 0.2.2",
+ ]
+@@ -4655,7 +4666,7 @@ checksum = "dd0cba1276f6023976a406a14ffa85e1fdd19df6b0f737b063b95f6c8c7aadd6"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+ ]
+ 
+@@ -4679,7 +4690,7 @@ checksum = "e42bee7bff906b14b167da2bac5efe6b6a07e6f7c0a21a7308d40c960242dc7a"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+  "objc2-metal 0.2.2",
+ ]
+@@ -4704,7 +4715,7 @@ version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0a684efe3dec1b305badae1a28f6555f6ddd3bb2c2267896782858d5a78404dc"
+ dependencies = [
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+ ]
+ 
+@@ -4716,7 +4727,7 @@ checksum = "b8bb46798b20cd6b91cbd113524c490f1686f4c4e8f49502431415f3512e2b6f"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-cloud-kit",
+  "objc2-core-data",
+  "objc2-core-image",
+@@ -4748,7 +4759,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "44fa5f9748dbfe1ca6c0b79ad20725a11eca7c2218bceb4b005cb1be26273bfe"
+ dependencies = [
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-foundation 0.2.2",
+ ]
+ 
+@@ -4760,7 +4771,7 @@ checksum = "76cfcbf642358e8689af64cee815d139339f3ed8ad05103ed5eaf73db8d84cb3"
+ dependencies = [
+  "bitflags 2.13.2",
+  "block2 0.5.1",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-core-location",
+  "objc2-foundation 0.2.2",
+ ]
+@@ -5498,7 +5509,9 @@ dependencies = [
+  "eframe",
+  "egui",
+  "js-sys",
++ "pdfcraft-engine",
+  "pdfcraft-ui-egui",
++ "santolv-office-collab",
+  "serde_json",
+  "wasm-bindgen-futures",
+  "web-sys",
+@@ -6254,9 +6267,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "redox_syscall"
+-version = "0.9.4"
++version = "0.9.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "737970939a87c6fa31e7acad13307bccbb017a073b695b6089a2c484f929e20e"
++checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+ dependencies = [
+  "bitflags 2.13.2",
+ ]
+@@ -6768,6 +6781,16 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
++[[package]]
++name = "santolv-office-collab"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "wasm-bindgen",
++ "web-sys",
++ "yrs",
++]
++
+ [[package]]
+ name = "schannel"
+ version = "0.1.29"
+@@ -7285,6 +7308,15 @@ dependencies = [
+  "arrayvec",
+ ]
+ 
++[[package]]
++name = "smallstr"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
++dependencies = [
++ "smallvec",
++]
++
+ [[package]]
+ name = "smallvec"
+ version = "1.16.2"
+@@ -7326,7 +7358,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0512da38f5e2b31201a93524adb8d3136276fa4fe4aafab4e1f727a82b534cc0"
+ dependencies = [
+  "bitflags 2.13.2",
+- "calloop 0.14.4",
++ "calloop 0.14.5",
+  "calloop-wayland-source 0.4.1",
+  "cursor-icon",
+  "libc",
+@@ -8966,7 +8998,7 @@ dependencies = [
+  "libc",
+  "memmap2",
+  "ndk",
+- "objc2 0.5.2",
++ "objc2 0.5.3",
+  "objc2-app-kit 0.2.2",
+  "objc2-foundation 0.2.2",
+  "objc2-ui-kit 0.2.2",
+@@ -9272,6 +9304,24 @@ dependencies = [
+  "synstructure",
+ ]
+ 
++[[package]]
++name = "yrs"
++version = "0.28.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
++dependencies = [
++ "arc-swap",
++ "async-lock",
++ "async-trait",
++ "dashmap",
++ "fastrand",
++ "serde",
++ "serde_json",
++ "smallstr",
++ "smallvec",
++ "thiserror 2.0.21",
++]
++
+ [[package]]
+ name = "zbus"
+ version = "5.19.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index f587a20..54c1a97 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/*", "apps/*", "xtask"]
++members = ["crates/*", "apps/*", "xtask", "santolv/collab"]
+ exclude = ["vendor"]
+ default-members = ["crates/*", "apps/pdfcraft", "apps/pdfcraft-cli", "xtask"]
+ 
+diff --git a/apps/pdfcraft-web/Cargo.toml b/apps/pdfcraft-web/Cargo.toml
+index ad5b622..3d09324 100644
+--- a/apps/pdfcraft-web/Cargo.toml
++++ b/apps/pdfcraft-web/Cargo.toml
+@@ -18,8 +18,11 @@ craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "fd5e2
+ eframe = { workspace = true, features = ["default_fonts", "glow", "persistence", "accesskit"] }
+ egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
+ serde_json = { workspace = true }
++pdfcraft-engine = { workspace = true }
++# Santolv Services: real-time collaboration (Yrs) with the suite client.
++santolv-office-collab = { path = "../../santolv/collab" }
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+ wasm-bindgen-futures = "0.4"
+-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Url", "UrlSearchParams", "Response", "Event", "MessageEvent", "EventTarget", "CustomEvent", "CustomEventInit"] }
++web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Url", "UrlSearchParams", "Response", "Event", "MessageEvent", "EventTarget", "CustomEvent", "CustomEventInit", "console"] }
+ js-sys = "0.3"
+diff --git a/apps/pdfcraft-web/src/collab.rs b/apps/pdfcraft-web/src/collab.rs
+new file mode 100644
+index 0000000..20741e1
+--- /dev/null
++++ b/apps/pdfcraft-web/src/collab.rs
+@@ -0,0 +1,673 @@
++//! Real-time collaboration (Santolv Services) for the document the host opened.
++//!
++//! A PDF is edited as a chain of versions: PdfCraft saves an edit as an incremental update, the
++//! file as it was plus the objects the edit changed. The shared Yrs document holds the file the
++//! first editor opened (`pdf.base`) and the chain (`chain`, an array of versions): each version
++//! names the one it was made on (`parent`), the version whose file it adds to (`from`, `*` for a
++//! whole new file) and the bytes it adds (`tail`).
++//!
++//! - Local edits: after an edit, the bytes PdfCraft added become a new version on the current
++//!   one, sent at once; editing is rebased on the new file, so the next edit adds only its own.
++//! - Versions made at the same time on the same parent: the array's order (the same for everyone)
++//!   decides; the first one counts and the others are left out by every editor alike. The
++//!   author of a version left out applies its edits again on top of the one that counted, and
++//!   sends the result: nobody's work is lost and every copy ends up with the same file.
++//! - Remote versions: the file they give is shown in place of the document (`collab_reload`),
++//!   keeping its tab and the page being read.
++//! - Undo/redo: PdfCraft's own undo would put back an earlier file, without other people's
++//!   later work; while collaborating, Undo takes back this user's own last version while it is
++//!   still the latest (a version going back to the file before it).
++
++use std::cell::RefCell;
++use std::collections::{HashMap, HashSet};
++use std::rc::Rc;
++use std::sync::Arc;
++
++use pdfcraft_engine::{DocId, Edit};
++use pdfcraft_ui_egui::PdfCraftApp;
++use santolv_office_collab::LOCAL;
++use santolv_office_collab::yrs::updates::decoder::Decode;
++use santolv_office_collab::yrs::{Any, Array, ArrayRef, Doc, Map, MapRef, Out, ReadTxn, Transact, Update};
++#[cfg(target_arch = "wasm32")]
++use santolv_office_collab::yrs::updates::encoder::Encode;
++#[cfg(target_arch = "wasm32")]
++use santolv_office_collab::{Inbound, Page};
++
++const REMOTE: &str = "santolv-remote";
++/// The largest file shared (the collaboration server takes frames of up to 16 MiB).
++pub const MAX_SHARED: usize = 12 << 20;
++/// Own versions whose edits are kept, to apply again if they are left out.
++const KEEP_OWN: usize = 64;
++/// Cached files of versions (each is a whole PDF).
++const KEEP_STATES: usize = 6;
++
++#[cfg(target_arch = "wasm32")]
++fn note(text: &str) {
++    web_sys::console::warn_1(&format!("santolv collaboration: {text}").into());
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++fn note(text: &str) {
++    eprintln!("santolv collaboration: {text}");
++}
++
++#[cfg(target_arch = "wasm32")]
++pub struct Collab {
++    page: Page,
++    doc: Option<DocId>,
++    mirror: Option<Mirror>,
++    stopped: bool,
++}
++
++#[cfg(target_arch = "wasm32")]
++impl Collab {
++    pub fn connect(canvas: &str, ctx: egui::Context) -> Option<Self> {
++        let page = Page::connect("pdfcraft", canvas, move || ctx.request_repaint())?;
++        Some(Self { page, doc: None, mirror: None, stopped: false })
++    }
++
++    /// Exchange this frame's changes with the page. Returns whether the document changed.
++    pub fn frame(&mut self, app: &mut PdfCraftApp) -> bool {
++        if self.stopped {
++            return false;
++        }
++        let id = match self.doc {
++            Some(id) => id,
++            None => {
++                // The host's file is the first document opened.
++                let Some(doc) = app.session.docs().first() else { return false };
++                let (id, bytes) = (doc.id, doc.bytes.clone());
++                if bytes.len() > MAX_SHARED {
++                    note("the file is too large to edit together");
++                    self.stopped = true;
++                    self.page.post("unavailable", &[]);
++                    return false;
++                }
++                let mirror = Mirror::seed(id, bytes);
++                self.page.post("opened", &[("seed", &mirror.state()), ("sv", &mirror.state_vector())]);
++                app.session.collab_edits = Some(Vec::new());
++                app.collaborating = true;
++                self.doc = Some(id);
++                self.mirror = Some(mirror);
++                id
++            }
++        };
++        let Some(mirror) = self.mirror.as_mut() else { return false };
++        if app.session.get(id).is_none() {
++            // Its tab was closed: nothing more is shared.
++            self.stopped = true;
++            app.collaborating = false;
++            app.session.collab_edits = None;
++            self.page.post("stopped", &[]);
++            return false;
++        }
++        let mut changed = false;
++        // This frame's own edits first: what arrives next is built on them.
++        if !mirror.capture(app) {
++            self.stopped = true;
++            self.page.post("unavailable", &[]);
++            return false;
++        }
++        for message in self.page.take() {
++            changed = true;
++            match message {
++                Inbound::Remote(bytes) => {
++                    let missing = mirror.integrate(&bytes);
++                    mirror.follow(app);
++                    self.page.post(if missing { "missing" } else { "state" }, &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Replace(bytes) => {
++                    let mut replaced = Mirror::from_state(id, &bytes);
++                    replaced.joined(app);
++                    *mirror = replaced;
++                    self.page.post("state", &[("sv", &mirror.state_vector())]);
++                }
++                Inbound::Save => mirror.save(app),
++            }
++        }
++        if let Some(undo) = app.collab_undo.take() {
++            changed = true;
++            mirror.undo(app, undo);
++        }
++        for update in mirror.outgoing.borrow_mut().drain(..) {
++            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
++        }
++        changed
++    }
++}
++
++/// A version in the chain.
++#[derive(Clone, Debug)]
++struct Version {
++    id: Arc<str>,
++    parent: Arc<str>,
++    from: Arc<str>,
++    tail: Arc<[u8]>,
++}
++
++impl Version {
++    fn read(value: Out) -> Option<Self> {
++        let Out::Any(Any::Map(map)) = value else { return None };
++        let text = |key: &str| match map.get(key) {
++            Some(Any::String(s)) => Some(s.clone()),
++            _ => None,
++        };
++        let tail = match map.get("tail") {
++            Some(Any::Buffer(b)) => b.clone(),
++            _ => return None,
++        };
++        Some(Version { id: text("id")?, parent: text("parent")?, from: text("from")?, tail })
++    }
++
++    fn any(&self) -> Any {
++        Any::Map(Arc::new(HashMap::from([
++            ("id".to_string(), Any::String(self.id.clone())),
++            ("parent".to_string(), Any::String(self.parent.clone())),
++            ("from".to_string(), Any::String(self.from.clone())),
++            ("tail".to_string(), Any::Buffer(self.tail.clone())),
++        ])))
++    }
++
++    /// A version that only goes back (or forward) to another one's file.
++    fn is_jump(&self) -> bool {
++        self.tail.is_empty() && &*self.from != WHOLE
++    }
++}
++
++/// `from` of a version whose tail is a whole file.
++const WHOLE: &str = "*";
++/// The base file's id.
++const BASE: &str = "";
++
++/// An own version: the edits that made it (to apply them again if it is left out).
++struct Own {
++    id: Arc<str>,
++    edits: Vec<Edit>,
++}
++
++struct Mirror {
++    id: DocId,
++    doc: Doc,
++    pdf: MapRef,
++    chain: ArrayRef,
++    /// The version the document shows, and its file.
++    head: Arc<str>,
++    shown: Arc<Vec<u8>>,
++    /// The document's working file when it last matched `shown` (an edit replaces it).
++    seen: Arc<Vec<u8>>,
++    states: Vec<(Arc<str>, Arc<Vec<u8>>)>,
++    own: Vec<Own>,
++    /// Own changes that Undo can take back, and undone ones Redo can make again, as (the file
++    /// before, the file after) by version.
++    undo: Vec<(Arc<str>, Arc<str>)>,
++    redo: Vec<(Arc<str>, Arc<str>)>,
++    outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
++}
++
++fn new_id() -> Arc<str> {
++    santolv_office_collab::random_id().into()
++}
++
++impl Mirror {
++    fn empty(id: DocId) -> Self {
++        let doc = Doc::new();
++        let pdf = doc.get_or_insert_map("pdf");
++        let chain = doc.get_or_insert_array("chain");
++        let outgoing: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
++        let sent = outgoing.clone();
++        let _ = doc.observe_update_v1("santolv-out", move |txn, event| {
++            if !matches!(txn.origin(), Some(origin) if origin.as_ref() == REMOTE.as_bytes()) {
++                sent.borrow_mut().push(event.update.clone());
++            }
++        });
++        let empty: Arc<Vec<u8>> = Arc::default();
++        Mirror {
++            id,
++            doc,
++            pdf,
++            chain,
++            head: BASE.into(),
++            shown: empty.clone(),
++            seen: empty,
++            states: Vec::new(),
++            own: Vec::new(),
++            undo: Vec::new(),
++            redo: Vec::new(),
++            outgoing,
++        }
++    }
++
++    fn seed(id: DocId, bytes: Arc<Vec<u8>>) -> Self {
++        let mut mirror = Self::empty(id);
++        {
++            let mut txn = mirror.doc.transact_mut_with(LOCAL);
++            mirror.pdf.insert(&mut txn, "base", Any::Buffer(Arc::from(bytes.as_slice())));
++        }
++        mirror.outgoing.borrow_mut().clear();
++        mirror.shown = bytes.clone();
++        mirror.seen = bytes;
++        mirror
++    }
++
++    fn from_state(id: DocId, bytes: &[u8]) -> Self {
++        let mirror = Self::empty(id);
++        if let Ok(update) = Update::decode_v1(bytes) {
++            let _ = mirror.doc.transact_mut_with(REMOTE).apply_update(update);
++        }
++        mirror
++    }
++
++    fn state(&self) -> Vec<u8> {
++        self.doc.transact().encode_state_as_update_v1(&Default::default())
++    }
++
++    #[cfg(target_arch = "wasm32")]
++    fn state_vector(&self) -> Vec<u8> {
++        self.doc.transact().state_vector().encode_v1()
++    }
++
++    /// Integrate a remote update; returns whether updates it depends on are missing.
++    fn integrate(&mut self, bytes: &[u8]) -> bool {
++        let Ok(update) = Update::decode_v1(bytes) else { return false };
++        let mut txn = self.doc.transact_mut_with(REMOTE);
++        if txn.apply_update(update).is_err() {
++            return false;
++        }
++        txn.has_missing_updates()
++    }
++
++    /// Every version, and the chain that counts: each version made on the one before it.
++    fn versions(&self) -> (HashMap<Arc<str>, Version>, Vec<Arc<str>>) {
++        let txn = self.doc.transact();
++        let mut all = HashMap::new();
++        let mut valid = Vec::new();
++        let mut head: Arc<str> = BASE.into();
++        for value in self.chain.iter(&txn) {
++            let Some(version) = Version::read(value) else { continue };
++            if version.parent == head && !all.contains_key(&version.id) {
++                head = version.id.clone();
++                valid.push(version.id.clone());
++            }
++            all.insert(version.id.clone(), version);
++        }
++        (all, valid)
++    }
++
++    fn base(&self) -> Option<Arc<Vec<u8>>> {
++        let txn = self.doc.transact();
++        match self.pdf.get(&txn, "base")? {
++            Out::Any(Any::Buffer(bytes)) => Some(Arc::new(bytes.to_vec())),
++            _ => None,
++        }
++    }
++
++    /// The file of version `id`.
++    fn file(&mut self, all: &HashMap<Arc<str>, Version>, id: &str) -> Option<Arc<Vec<u8>>> {
++        // Walk back to a file already known, then add the tails forward.
++        let mut path = Vec::new();
++        let mut at: Arc<str> = id.into();
++        let start = loop {
++            if let Some((_, bytes)) = self.states.iter().find(|(k, _)| *k == at) {
++                break bytes.clone();
++            }
++            if &*at == BASE {
++                break self.base()?;
++            }
++            let version = all.get(&at)?;
++            path.push(version.clone());
++            if path.len() > all.len() {
++                return None;
++            }
++            if &*version.from == WHOLE {
++                break Arc::default();
++            }
++            at = version.from.clone();
++        };
++        let mut bytes = start;
++        for version in path.iter().rev() {
++            if !version.tail.is_empty() {
++                let mut next = if &*version.from == WHOLE { Vec::new() } else { (*bytes).clone() };
++                next.extend_from_slice(&version.tail);
++                bytes = Arc::new(next);
++            }
++        }
++        self.states.retain(|(k, _)| &**k != id);
++        self.states.push((id.into(), bytes.clone()));
++        if self.states.len() > KEEP_STATES {
++            self.states.remove(0);
++        }
++        Some(bytes)
++    }
++
++    /// The version whose file another one is (undo and redo give a file that existed before).
++    fn identity(all: &HashMap<Arc<str>, Version>, id: &Arc<str>) -> Arc<str> {
++        let mut at = id.clone();
++        for _ in 0..=all.len() {
++            match all.get(&at) {
++                Some(v) if v.is_jump() => at = v.from.clone(),
++                _ => return at,
++            }
++        }
++        at
++    }
++
++    fn push(&mut self, version: &Version) {
++        let mut txn = self.doc.transact_mut_with(LOCAL);
++        let len = self.chain.len(&txn);
++        self.chain.insert(&mut txn, len, version.any());
++    }
++
++    /// Show version `id`'s file in the document.
++    fn show(&mut self, app: &mut PdfCraftApp, all: &HashMap<Arc<str>, Version>, id: &Arc<str>) -> bool {
++        let Some(bytes) = self.file(all, id) else {
++            note("a version's file could not be put together");
++            return false;
++        };
++        let same = app.session.get(self.id).is_some_and(|d| *d.bytes == *bytes);
++        if !same && !app.collab_reload(self.id, bytes.clone()) {
++            return false;
++        }
++        self.head = id.clone();
++        self.shown = bytes;
++        self.seen = app.session.get(self.id).map(|d| d.bytes.clone()).unwrap_or_default();
++        true
++    }
++
++    /// Write this frame's own edits as a new version. Returns false when the file became too
++    /// large to share.
++    fn capture(&mut self, app: &mut PdfCraftApp) -> bool {
++        let Some(doc) = app.session.get(self.id) else { return true };
++        if Arc::ptr_eq(&doc.bytes, &self.seen) || *doc.bytes == *self.shown {
++            self.seen = doc.bytes.clone();
++            return true;
++        }
++        let bytes = doc.bytes.clone();
++        let edits = self.take_edits(app);
++        let (from, tail): (Arc<str>, &[u8]) = match bytes.strip_prefix(self.shown.as_slice()) {
++            Some(tail) => (self.head.clone(), tail),
++            None => (WHOLE.into(), bytes.as_slice()),
++        };
++        if tail.len() > MAX_SHARED {
++            note("the change is too large to share");
++            return false;
++        }
++        let version = Version { id: new_id(), parent: self.head.clone(), from, tail: Arc::from(tail) };
++        self.push(&version);
++        self.undo.push((self.head.clone(), version.id.clone()));
++        self.redo.clear();
++        self.own.push(Own { id: version.id.clone(), edits });
++        if self.own.len() > KEEP_OWN {
++            self.own.remove(0);
++        }
++        self.head = version.id.clone();
++        self.shown = bytes.clone();
++        self.states.push((version.id.clone(), bytes.clone()));
++        if self.states.len() > KEEP_STATES {
++            self.states.remove(0);
++        }
++        // The next edit adds to this file only.
++        if let Err(e) = app.session.mark_saved(self.id, bytes, None) {
++            note(&format!("rebasing on the new version failed: {e}"));
++        }
++        self.seen = app.session.get(self.id).map(|d| d.bytes.clone()).unwrap_or_default();
++        true
++    }
++
++    fn take_edits(&self, app: &mut PdfCraftApp) -> Vec<Edit> {
++        let Some(log) = app.session.collab_edits.as_mut() else { return Vec::new() };
++        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(log).into_iter().partition(|(id, _)| *id == self.id);
++        *log = others;
++        mine.into_iter().map(|(_, edit)| edit).collect()
++    }
++
++    /// After remote versions arrived: show the chain that counts, and apply again the own edits
++    /// it left out.
++    fn follow(&mut self, app: &mut PdfCraftApp) {
++        let (all, valid) = self.versions();
++        let last: Arc<str> = valid.last().cloned().unwrap_or_else(|| BASE.into());
++        if last == self.head {
++            return;
++        }
++        let counted: HashSet<&Arc<str>> = valid.iter().collect();
++        let left_out: Vec<Own> = {
++            let (kept, out): (Vec<Own>, Vec<Own>) = std::mem::take(&mut self.own).into_iter().partition(|o| counted.contains(&o.id));
++            self.own = kept;
++            out
++        };
++        self.undo.retain(|(_, after)| counted.contains(after));
++        self.redo.retain(|(_, after)| counted.contains(after) || all.contains_key(after));
++        if !self.show(app, &all, &last) {
++            return;
++        }
++        let edits: Vec<Edit> = left_out.into_iter().flat_map(|o| o.edits).collect();
++        if edits.is_empty() {
++            return;
++        }
++        let mut lost = 0;
++        for edit in edits {
++            if app.session.apply(self.id, edit).is_err() {
++                lost += 1;
++            }
++        }
++        if lost > 0 {
++            note(&format!("{lost} edit(s) made at the same time as someone else's could not be applied again"));
++        }
++        let _ = self.capture(app);
++    }
++
++    /// Joined a document others already edit: show the file the chain gives.
++    fn joined(&mut self, app: &mut PdfCraftApp) {
++        let (all, valid) = self.versions();
++        let last: Arc<str> = valid.last().cloned().unwrap_or_else(|| BASE.into());
++        let _ = app.session.collab_edits.as_mut().map(Vec::clear);
++        self.show(app, &all, &last);
++    }
++
++    fn undo(&mut self, app: &mut PdfCraftApp, undo: bool) {
++        let (all, valid) = self.versions();
++        let last: Arc<str> = valid.last().cloned().unwrap_or_else(|| BASE.into());
++        let now = Self::identity(&all, &last);
++        let step = if undo { self.undo.last().cloned() } else { self.redo.last().cloned() };
++        let Some((before, after)) = step else { return };
++        let (expected, target) = if undo { (after.clone(), before.clone()) } else { (before.clone(), after.clone()) };
++        if Self::identity(&all, &expected) != now {
++            note("someone else changed the document since: Undo takes back only your latest change");
++            return;
++        }
++        let version = Version { id: new_id(), parent: last.clone(), from: target, tail: Arc::from(&[][..]) };
++        self.push(&version);
++        if undo {
++            self.undo.pop();
++            self.redo.push((before, after));
++        } else {
++            self.redo.pop();
++            self.undo.push((before, after));
++        }
++        let (all, _) = self.versions();
++        self.show(app, &all, &version.id);
++    }
++
++    /// Autosave: hand the shared file to the page, which stores it in Drive.
++    #[cfg(target_arch = "wasm32")]
++    fn save(&mut self, app: &mut PdfCraftApp) {
++        let Some(doc) = app.session.get(self.id) else { return };
++        let (name, bytes) = (doc.name.clone(), doc.bytes.clone());
++        if let Some(save) = app.host_save.as_ref()
++            && let Err(e) = save(&name, &bytes, false)
++        {
++            note(&format!("autosave: {e}"));
++        }
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++mod tests {
++    use super::*;
++
++    /// A one-page PDF with a proper xref table.
++    fn fixture() -> Vec<u8> {
++        let objs = [
++            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
++            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>".to_string(),
++            "<< /Type /Page /Parent 2 0 R >>".to_string(),
++        ];
++        let mut out = b"%PDF-1.7\n".to_vec();
++        let mut offsets = Vec::new();
++        for (i, o) in objs.iter().enumerate() {
++            offsets.push(out.len());
++            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
++        }
++        let xref = out.len();
++        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
++        for o in offsets {
++            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
++        }
++        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
++        out
++    }
++
++    struct Peer {
++        app: PdfCraftApp,
++        mirror: Mirror,
++    }
++
++    fn open(bytes: Vec<u8>) -> (PdfCraftApp, DocId) {
++        let mut app = PdfCraftApp::new();
++        app.open_bytes("Plano.pdf", None, bytes).unwrap();
++        let id = app.session.docs().first().unwrap().id;
++        app.session.collab_edits = Some(Vec::new());
++        app.collaborating = true;
++        (app, id)
++    }
++
++    impl Peer {
++        fn seeding() -> (Self, Vec<u8>) {
++            let (app, id) = open(fixture());
++            let bytes = app.session.get(id).unwrap().bytes.clone();
++            let mirror = Mirror::seed(id, bytes);
++            let seed = mirror.state();
++            (Peer { app, mirror }, seed)
++        }
++        fn joining(state: &[u8]) -> Self {
++            let (mut app, id) = open(fixture());
++            let mut mirror = Mirror::from_state(id, state);
++            mirror.joined(&mut app);
++            Peer { app, mirror }
++        }
++        fn edit(&mut self, edit: Edit) {
++            self.app.session.apply(self.mirror.id, edit).unwrap();
++            assert!(self.mirror.capture(&mut self.app));
++        }
++        fn outgoing(&self) -> Vec<Vec<u8>> {
++            self.mirror.outgoing.borrow_mut().drain(..).collect()
++        }
++        fn receive(&mut self, updates: &[Vec<u8>]) {
++            for update in updates {
++                self.mirror.integrate(update);
++                self.mirror.follow(&mut self.app);
++            }
++        }
++        fn undo(&mut self) {
++            self.mirror.undo(&mut self.app, true);
++        }
++        fn file(&self) -> Vec<u8> {
++            self.app.session.get(self.mirror.id).unwrap().bytes.to_vec()
++        }
++        fn rotation(&self) -> i64 {
++            self.app.session.get(self.mirror.id).unwrap().info.pages[0].rotation as i64
++        }
++        fn title(&self) -> String {
++            self.app.session.get(self.mirror.id).unwrap().info.title.clone().unwrap_or_default()
++        }
++    }
++
++    fn exchange(a: &mut Peer, b: &mut Peer) {
++        for _ in 0..3 {
++            let (from_a, from_b) = (a.outgoing(), b.outgoing());
++            b.receive(&from_a);
++            a.receive(&from_b);
++        }
++    }
++
++    fn rotate() -> Edit {
++        Edit::RotatePages { pages: vec![0], degrees: 90 }
++    }
++
++    fn title(text: &str) -> Edit {
++        Edit::SetInfo { key: "Title".into(), value: text.into() }
++    }
++
++    #[test]
++    fn an_edit_reaches_the_other_editor() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.edit(rotate());
++        exchange(&mut a, &mut b);
++        assert_eq!(b.rotation(), 90);
++        assert_eq!(a.file(), b.file());
++    }
++
++    #[test]
++    fn edits_made_at_once_are_both_kept_and_both_copies_agree() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.edit(rotate());
++        b.edit(title("Plano de B"));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.file(), b.file());
++        assert_eq!(a.rotation(), 90);
++        assert_eq!(a.title(), "Plano de B");
++    }
++
++    #[test]
++    fn undo_takes_back_the_users_own_latest_change() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        b.edit(title("Título"));
++        exchange(&mut a, &mut b);
++        a.edit(rotate());
++        exchange(&mut a, &mut b);
++        a.undo();
++        exchange(&mut a, &mut b);
++        assert_eq!(a.file(), b.file());
++        assert_eq!(b.rotation(), 0);
++        assert_eq!(b.title(), "Título");
++    }
++}
++
++/// The app with collaboration on the host's document (Santolv Services).
++#[cfg(target_arch = "wasm32")]
++pub struct Shell {
++    pub app: PdfCraftApp,
++    pub collab: Option<Collab>,
++}
++
++#[cfg(target_arch = "wasm32")]
++impl eframe::App for Shell {
++    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
++        self.app.raw_input_hook(ctx, raw);
++    }
++
++    fn save(&mut self, storage: &mut dyn eframe::Storage) {
++        self.app.save(storage);
++    }
++
++    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
++        self.app.on_exit(gl);
++    }
++
++    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
++        self.app.logic(ctx, frame);
++        if let Some(collab) = &mut self.collab
++            && collab.frame(&mut self.app)
++        {
++            // Other people's changes arrived after this frame was prepared: draw again.
++            ctx.request_repaint();
++        }
++    }
++
++    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
++        self.app.ui(ui, frame);
++    }
++}
+diff --git a/apps/pdfcraft-web/src/main.rs b/apps/pdfcraft-web/src/main.rs
+index a168b27..24b81db 100644
+--- a/apps/pdfcraft-web/src/main.rs
++++ b/apps/pdfcraft-web/src/main.rs
+@@ -5,6 +5,8 @@
+ 
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod api;
++#[cfg(any(target_arch = "wasm32", test))]
++mod collab;
+ 
+ #[cfg(target_arch = "wasm32")]
+ fn main() {
+@@ -54,7 +56,9 @@ fn main() {
+                     // same-origin page embedding PdfCraft in an iframe (such as the Nextcloud
+                     // app), or `data-host="page"` on the canvas, a host that runs the module in
+                     // its own document.
++                    let mut hosted = false;
+                     if let Some(bridge) = app_canvas().as_ref().and_then(host::Bridge::connect) {
++                        hosted = true;
+                         // `?author=`: the host's name for the user signs their comments,
+                         // unless they chose a name in PdfCraft (the web default is "Guest").
+                         if let Some(author) = query_param("author").map(|a| a.trim().to_string()).filter(|a| !a.is_empty())
+@@ -76,7 +80,9 @@ fn main() {
+                     if query_param("control").is_some() {
+                         api::install(app.attach_control(&cc.egui_ctx));
+                     }
+-                    Ok(Box::new(app))
++                    // Santolv Services: in host mode, the document is shared with its other editors.
++                    let collab = if hosted { collab::Collab::connect("pdfcraft", cc.egui_ctx.clone()) } else { None };
++                    Ok(Box::new(collab::Shell { app, collab }))
+                 }),
+             )
+             .await;
+diff --git a/crates/engine/src/session.rs b/crates/engine/src/session.rs
+index 187cc21..f1a6c02 100644
+--- a/crates/engine/src/session.rs
++++ b/crates/engine/src/session.rs
+@@ -51,4 +51,7 @@ pub struct Session {
+     /// What the XFA scripts' time limits are multiplied by (`None`: 1); see
+     /// [`Session::with_xfa_time_scale`].
+     pub(crate) xfa_time_scale: Option<u32>,
++    /// Real-time collaboration (Santolv Services): while set, every edit [`Session::apply`] keeps
++    /// is also recorded here, with its document, for the collaboration layer to take.
++    pub collab_edits: Option<Vec<(DocId, Edit)>>,
+ }
+diff --git a/crates/engine/src/session/editing.rs b/crates/engine/src/session/editing.rs
+index 49c5bc7..afe930e 100644
+--- a/crates/engine/src/session/editing.rs
++++ b/crates/engine/src/session/editing.rs
+@@ -384,6 +384,11 @@ impl Session {
+             doc.js_output.append(js.output);
+         }
+         take_xfa_output(doc, cx.xfa_out, cx.xfa_ran_away);
++        // Real-time collaboration (Santolv Services) keeps each applied edit, to apply it again
++        // on top of someone else's change made at the same time.
++        if let Some(log) = self.collab_edits.as_mut() {
++            log.push((id, edit));
++        }
+         Ok(cx.prepared)
+     }
+ 
+diff --git a/crates/ui-egui/src/app.rs b/crates/ui-egui/src/app.rs
+index d74ed94..4c8dd0e 100644
+--- a/crates/ui-egui/src/app.rs
++++ b/crates/ui-egui/src/app.rs
+@@ -206,6 +206,8 @@ impl PdfCraftApp {
+             os_events: None,
+             host_save: None,
+             host_dirty: None,
++            collaborating: false,
++            collab_undo: None,
+             close_request: None,
+             save_prompt_button: Default::default(),
+             save_prompt_seen: false,
+diff --git a/crates/ui-egui/src/editing.rs b/crates/ui-egui/src/editing.rs
+index 3b641e8..9af65f5 100644
+--- a/crates/ui-egui/src/editing.rs
++++ b/crates/ui-egui/src/editing.rs
+@@ -400,11 +400,37 @@ impl PdfCraftApp {
+         false
+     }
+ 
++    /// Real-time collaboration (Santolv Services): show `bytes`, the document's file as the
++    /// people editing it together have it now, in place of document `id`, keeping its tab and
++    /// the reader's place. Returns whether it opened.
++    pub fn collab_reload(&mut self, id: pdfcraft_engine::DocId, bytes: std::sync::Arc<Vec<u8>>) -> bool {
++        let Some(i) = self.views.iter().position(|v| v.id == id) else { return false };
++        if let Err(e) = self.session.reload(id, bytes) {
++            let name = self.session.get(id).map(|d| d.name.clone()).unwrap_or_default();
++            self.notify_fmt("Couldn't reload {name}: {e}", &[("name", &name), ("e", &e.to_string())]);
++            return false;
++        }
++        // As the notice bar's Reload does: nothing left to recover, no signature placed since to
++        // ask about, and what the form's scripts said while it opened.
++        self.forget_recovery(id);
++        self.placed_signatures.remove(&id);
++        if let (Some(view), Some(doc)) = (self.views.get_mut(i), self.session.get(id)) {
++            view.document_replaced(&doc.info);
++        }
++        let out = self.session.take_js_output(id);
++        self.handle_js(id, out);
++        true
++    }
++
+     fn history_step(&mut self, undo: bool) {
+         let Some((i, id)) = self.active_ids() else { return };
+         if !self.close_text_editors(i, id) {
+             return;
+         }
++        if self.collaborating {
++            self.collab_undo = Some(undo);
++            return;
++        }
+         let target_image = self.views.get(i).and_then(|v| v.image_selection.as_ref()).and_then(|s| {
+             let doc = self.session.get(id)?;
+             let images = doc.page_images(s.page);
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 3ab85e0..fe2f03c 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -580,6 +580,12 @@ pub struct PdfCraftApp {
+     pub host_save: Option<HostSaveFn>,
+     /// Reports unsaved work, or an open OCR review, to the embedding page (web, see [`HostDirtyFn`]).
+     pub host_dirty: Option<HostDirtyFn>,
++    /// Real-time collaboration (Santolv Services) is on: Undo and Redo would put back an
++    /// earlier version of the whole file, removing other people's work, so they are handed to
++    /// the collaboration layer instead (`collab_undo`: `true` for Undo), which takes back only
++    /// this user's own change.
++    pub collaborating: bool,
++    pub collab_undo: Option<bool>,
+     /// A pending "save changes?" question (closing a dirty tab or quitting).
+     pub close_request: Option<CloseRequest>,
+     /// The button of the "save changes?" question the keyboard has chosen; Save when it opens.

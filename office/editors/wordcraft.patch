@@ -251,10 +251,10 @@ index 721ee5c..7040486 100644
  # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
 diff --git a/apps/wordcraft-web/src/collab.rs b/apps/wordcraft-web/src/collab.rs
 new file mode 100644
-index 0000000..246f683
+index 0000000..4711953
 --- /dev/null
 +++ b/apps/wordcraft-web/src/collab.rs
-@@ -0,0 +1,929 @@
+@@ -0,0 +1,938 @@
 +//! Real-time collaboration (Santolv Services): a Yrs document that mirrors the open document, kept
 +//! in step with the editor in both directions on every frame.
 +//!
@@ -283,12 +283,15 @@ index 0000000..246f683
 +use santolv_office_collab::yrs::types::{Attrs, Event, PathSegment};
 +use santolv_office_collab::yrs::undo::Options as UndoOptions;
 +use santolv_office_collab::yrs::updates::decoder::Decode;
++#[cfg(target_arch = "wasm32")]
 +use santolv_office_collab::yrs::updates::encoder::Encode;
 +use santolv_office_collab::yrs::{
 +    Any, Array, ArrayRef, Assoc, DeepObservable, Doc, GetString, IndexedSequence, Map, MapPrelim, MapRef, OffsetKind, Options, Out,
 +    ReadTxn, StickyIndex, Text, TextPrelim, TextRef, Transact, TransactionMut, UndoManager, Update,
 +};
-+use santolv_office_collab::{Inbound, LOCAL, Page};
++use santolv_office_collab::LOCAL;
++#[cfg(target_arch = "wasm32")]
++use santolv_office_collab::{Inbound, Page};
 +use serde_json::{Value, json};
 +use wordcraft_doc::para::{InlineObject, OBJ, Run};
 +use wordcraft_doc::props::CharProps;
@@ -300,6 +303,7 @@ index 0000000..246f683
 +/// Typing within this many milliseconds is one undo step, as in the editor.
 +const UNDO_GROUP_MS: u64 = 600;
 +
++#[cfg(target_arch = "wasm32")]
 +/// What the shell must do after a frame of collaboration work.
 +#[derive(Default)]
 +pub struct Requests {
@@ -310,6 +314,7 @@ index 0000000..246f683
 +    pub repaint: bool,
 +}
 +
++#[cfg(target_arch = "wasm32")]
 +pub struct Collab {
 +    page: Page,
 +    /// The document the host opened (its `document_id`), once known.
@@ -320,6 +325,7 @@ index 0000000..246f683
 +    stopped: bool,
 +}
 +
++#[cfg(target_arch = "wasm32")]
 +impl Collab {
 +    /// Collaboration for a hosted editor page (the canvas carries the suite's client). `blank` is
 +    /// the document the editor started with: the host's file is the next one, which can open in
@@ -358,6 +364,10 @@ index 0000000..246f683
 +            _ => {}
 +        }
 +        let Some(mirror) = self.mirror.as_mut() else { return requests };
++        // This frame's own edits first: what arrives next is built on them.
++        if session.rev() != mirror.last_rev.get() {
++            mirror.capture(session);
++        }
 +        let messages = self.page.take();
 +        requests.repaint = !messages.is_empty();
 +        for message in messages {
@@ -379,9 +389,6 @@ index 0000000..246f683
 +        if let Some(undo) = session.collab_undo.take() {
 +            requests.repaint = true;
 +            mirror.undo(session, undo);
-+        }
-+        if session.rev() != mirror.last_rev.get() {
-+            mirror.capture(session);
 +        }
 +        for update in mirror.outgoing.borrow_mut().drain(..) {
 +            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
@@ -563,6 +570,7 @@ index 0000000..246f683
 +        self.doc.transact().encode_state_as_update_v1(&Default::default())
 +    }
 +
++    #[cfg(target_arch = "wasm32")]
 +    fn state_vector(&self) -> Vec<u8> {
 +        self.doc.transact().state_vector().encode_v1()
 +    }
@@ -601,7 +609,8 @@ index 0000000..246f683
 +            }
 +            let id = self.ids.get(pos.path.0[0] as usize)?.clone();
 +            let text = self.text(&txn, &id)?;
-+            let sticky = text.sticky_index(&txn, pos.off as u32, Assoc::After)?;
++            // Held by the character before: the caret stays after what this user just typed.
++            let sticky = text.sticky_index(&txn, pos.off as u32, Assoc::Before)?;
 +            Some((id, sticky))
 +        })
 +    }

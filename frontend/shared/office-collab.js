@@ -184,6 +184,8 @@
       send(frame(0x05, stateVector));
     });
     canvas.addEventListener(app + ':collab-stopped', () => { closed = true; ws?.close(); status('stopped'); });
+    // The file (or a change to it) is too large to share: it is edited and saved alone.
+    canvas.addEventListener(app + ':collab-unavailable', () => { closed = true; ws?.close(); queue.length = 0; status('unavailable'); });
     addEventListener('online', () => { if (!ws && !closed) { retry = 1000; open(); } });
     return {
       /// Edits not yet stored by the server (closing now would lose them).

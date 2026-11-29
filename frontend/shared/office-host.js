@@ -20,6 +20,7 @@
     offline: ['Sin conexión: los cambios se enviarán al reconectar', 'error'],
     readonly: ['Solo lectura', 'saved'],
     stopped: ['', 'info'],
+    unavailable: ['Este archivo es demasiado grande para editarlo a la vez con otras personas: guarda tus cambios con Guardar.', 'info'],
     error: ['Ya no tienes acceso a este documento.', 'error']
   };
 
@@ -158,7 +159,12 @@
         app: config.app,
         canvas,
         node: file.id,
-        status: state => { const [text, kind] = COLLAB_STATUS[state] || ['', 'info']; show(text, kind); },
+        status: state => {
+          // Not shared after all: saving is the editor's own again.
+          if (state === 'unavailable' || state === 'stopped') collab = null;
+          const [text, kind] = COLLAB_STATUS[state] || ['', 'info'];
+          show(text, kind);
+        },
         onSave: () => send('collab-save', {})
       });
     }

@@ -164,20 +164,32 @@ aceptadas, desconexiones `too_slow` y una P95 de propagación de 599 ms. Se corr
    `merge_updates_v1`), compartido sin copias (`Bytes`). Resultado: P95 de 21–41 ms en tres
    ejecuciones.
 
+## Editores
+
+El cliente del navegador (`frontend/shared/office-collab.js`) abre el WebSocket, mantiene la cola
+de operaciones (reenviadas con el mismo id tras reconectar), la presencia y el guardado automático:
+el editor conectado con el id de conexión más bajo escribe el archivo de Drive 4 s después del
+último cambio. Cada editor de ArtCraft lleva un adaptador (`office/editors/<editor>.patch`, que
+`tools/build-office-editors.ps1` aplica junto con el crate común `office/collab`). Todos siguen el
+mismo ciclo por fotograma: primero se escriben en Yrs los cambios propios del fotograma y después
+se integran los remotos, de modo que una pulsación nunca se pierde aunque llegue a la vez que un
+cambio ajeno. Deshacer y rehacer se interceptan: el deshacer de los editores restaura una
+instantánea completa y borraría el trabajo de los demás.
+
+| Editor | Qué se comparte | Concurrencia |
+|---|---|---|
+| WordCraft | `order` (bloques), `blocks` (`Y.Text` por párrafo, formato en el atributo `r`, objetos en línea como incrustados), `meta`, `media` | Carácter a carácter; el cursor sigue a su texto (índices fijos) |
+| GridCraft | `order` (hojas), `sheets` (propiedades y mapa `fila,columna` → lo que se escribió; los resultados se recalculan en cada copia), `book` | Por celda; hojas añadidas a la vez se conservan las dos |
+| DeckCraft | `order` (diapositivas), `slides` (propiedades, notas como `Y.Text`, orden de formas, formas con su texto como `Y.Text`), `deck`, `media` | Texto carácter a carácter; propiedades de cada forma, la última gana; la diapositiva y el cursor de cada persona se mantienen; los cambios ajenos esperan a que termine un arrastre o una composición |
+| PdfCraft | `pdf.base` (el archivo inicial) y `chain`, la cadena de versiones (cada una es la actualización incremental que PdfCraft escribe al editar) | Dos versiones sobre la misma anterior: cuenta la primera según el orden del array (igual para todos) y el autor de la otra vuelve a aplicar sus ediciones encima; deshacer quita la última versión propia mientras sea la última |
+
+Límites: los documentos compartidos admiten hasta 64 MiB y cada mensaje 16 MiB. PdfCraft no comparte
+archivos de más de 12 MiB (ni cambios de ese tamaño): se editan y guardan como siempre, y la página
+lo indica. Los números de diapositiva y forma de DeckCraft son de cada copia (dos personas pueden
+elegir el mismo a la vez); el adaptador mantiene su propia correspondencia.
+
 ## Pendiente
 
-1. **Biblioteca cliente** (`frontend/shared/`): conexión, reintentos con el mismo id, cola sin
-   conexión, presencia y agrupación de pulsaciones.
-2. **Adaptador de WordCraft**, y después GridCraft, DeckCraft y PdfCraft. Ninguno de los editores
-   tiene edición colaborativa: en WordCraft (unas 333 000 líneas de Rust) cada acción pasa por
-   `Session::run` y el deshacer usa instantáneas del árbol, sin un registro de operaciones
-   transmisible. Hace falta un punto de enganche por editor: detectar los bloques cambiados
-   (comparando punteros `Arc`), reflejarlos en Yrs (`Y.Text` por párrafo con formato, y los demás
-   bloques con identidad estable) y aplicar los cambios remotos con las primitivas del propio modelo.
-   - **GridCraft:** mapa de celdas por identificador estable de fila y columna.
-   - **DeckCraft:** lista de diapositivas y mapa de objetos.
-   - **PdfCraft:** anotaciones y operaciones de página.
-3. **Validación semántica por editor** de lo que entra en el documento Yrs (ver riesgos).
-4. **Guardado:** relación entre el documento Yrs y el archivo de Drive (`.docx`…), es decir, quién
-   guarda la revisión y cuándo.
-5. **Revocación instantánea:** hoy el plazo máximo es de 5 s, con la reverificación periódica.
+1. **Validación semántica por editor** de lo que entra en el documento Yrs (ver riesgos).
+2. **Revocación instantánea:** hoy el plazo máximo es de 5 s, con la reverificación periódica.
+3. **PdfCraft:** el deshacer solo alcanza el último cambio propio si nadie ha editado después.

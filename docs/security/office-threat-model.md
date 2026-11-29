@@ -51,8 +51,8 @@ Servidor en `backend/src/collaboration/`; diseño y límites en
 | Escritura sin permiso | Los lectores reciben el documento, pero sus actualizaciones se rechazan (`read_only`). El rol se comprueba en cada actualización. |
 | Revocación y fin de sesión | Cada 5 s se reverifican la sesión (cierre de sesión, caducidad, cuenta desactivada o con cambio de contraseña) y el permiso. Al perderse, se cierra la conexión con `session_ended` o `access_revoked`. |
 | Suplantación en la presencia | El servidor fija `user`, `name`, `color` y `connection`; el cliente solo aporta su estado (JSON de 2 KiB como máximo). |
-| Mensajes hostiles | Decodificación con límites, mensaje de 256 KiB como máximo y solo binario. Tras 5 errores (mensajes mal formados o actualizaciones Yrs inválidas) se cierra la conexión. |
-| Agotamiento de recursos | 100 actualizaciones/s por conexión, presencia 20/s, pings 2/s. Documento de 32 MiB como máximo y 512 MiB entre todas las salas. 16 conexiones por cuenta, 2000 en total y 500 por documento. Intentos de conexión limitados por cuenta. Colas acotadas: escritura 1024 (`busy`) y salida 1024 (`too_slow`). Inactividad de 60 s. |
+| Mensajes hostiles | Decodificación con límites, mensaje de 16 MiB como máximo y solo binario. Tras 5 errores (mensajes mal formados o actualizaciones Yrs inválidas) se cierra la conexión. |
+| Agotamiento de recursos | 100 actualizaciones/s por conexión, presencia 20/s, pings 2/s. Documento de 64 MiB como máximo y 1 GiB entre todas las salas; 4 MiB/s de datos por conexión (ráfaga de 64 MiB) y una resincronización por segundo. 16 conexiones por cuenta, 2000 en total y 500 por documento. Intentos de conexión limitados por cuenta. Colas acotadas: escritura 1024 (`busy`) y salida 1024 (`too_slow`). Inactividad de 60 s. |
 | Agotamiento del pool de la base | Un escritor por sala con confirmación en grupo: cada documento usa como mucho una conexión para escribir. |
 | Duplicados, desorden y pérdida del ack | Id único de operación por documento (`UNIQUE(node_id, op_id)`); un reintento exacto recibe la secuencia original. Yrs integra el desorden. El ack solo se envía tras confirmar la escritura. |
 | Id de operación reutilizado con otro contenido | Se guarda y se reparte con un id nuevo del servidor; memoria, registro y miembros no divergen. |
@@ -89,15 +89,18 @@ Servidor en `backend/src/collaboration/`; diseño y límites en
   de depender de `smallstr`; hay que revisarlo en cada actualización de `yrs`.
 - Colaboración:
   - **Revocación:** se aplica en 5 s como máximo, no al instante.
-  - **Contenido arbitrario:** sin validación semántica por editor, un usuario con permiso de edición
-    puede escribir en el documento Yrs cualquier estructura dentro de los límites. La validará el
-    adaptador de cada editor.
+  - **Contenido arbitrario:** un usuario con permiso de edición puede escribir en el documento Yrs
+    cualquier estructura dentro de los límites. Los adaptadores leen cada elemento con los tipos del
+    propio editor (JSON deserializado con `serde`) y descartan lo que no encaja, sin detenerse; en
+    PdfCraft, las versiones son bytes de PDF que el editor abre con su lector de archivos no
+    fiables, como cualquier PDF subido a Drive. No hay todavía validación de reglas del documento
+    (por ejemplo, referencias entre objetos coherentes).
   - **Invalidación de la sala:** un editor que envíe más de 256 actualizaciones con dependencias que
     nunca llegan provoca `document_inconsistent`, y la sala se reconstruye. Es una interrupción
     temporal que solo puede causar alguien con permiso de edición.
-  - **Cuota:** el almacenamiento colaborativo, de 32 MiB por archivo como máximo, no cuenta todavía
+  - **Cuota:** el almacenamiento colaborativo, de 64 MiB por archivo como máximo, no cuenta todavía
     en la cuota de Drive.
-  - **Memoria:** el límite de 512 MiB mide el tamaño codificado, no la memoria real de Yrs, que es
+  - **Memoria:** el límite de 1 GiB mide el tamaño codificado, no la memoria real de Yrs, que es
     mayor.
   - **Varias instancias:** el registro de salas es del proceso, lo que basta para la única
     instalación de producción, pero no para varias instancias.

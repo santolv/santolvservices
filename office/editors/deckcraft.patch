@@ -1,0 +1,1618 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4654de9..bfff0c1 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -240,11 +240,20 @@ dependencies = [
+  "objc2-foundation 0.3.2",
+  "parking_lot",
+  "percent-encoding",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+  "wl-clipboard-rs",
+  "x11rb",
+ ]
+ 
++[[package]]
++name = "arc-swap"
++version = "1.9.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
++dependencies = [
++ "rustversion",
++]
++
+ [[package]]
+ name = "arg_enum_proc_macro"
+ version = "0.3.4"
+@@ -800,9 +809,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "combine"
+-version = "4.6.8"
++version = "4.6.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
++checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
+ dependencies = [
+  "bytes",
+  "memchr",
+@@ -1260,6 +1269,20 @@ version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+ 
++[[package]]
++name = "dashmap"
++version = "6.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
++dependencies = [
++ "cfg-if",
++ "crossbeam-utils",
++ "hashbrown 0.14.5",
++ "lock_api",
++ "once_cell",
++ "parking_lot_core",
++]
++
+ [[package]]
+ name = "dasp_sample"
+ version = "0.11.0"
+@@ -1538,6 +1561,8 @@ dependencies = [
+  "js-sys",
+  "log",
+  "rfd",
++ "santolv-office-collab",
++ "serde",
+  "serde_json",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
+@@ -1942,7 +1967,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+ dependencies = [
+  "libc",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -1991,6 +2016,9 @@ name = "fastrand"
+ version = "2.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++dependencies = [
++ "getrandom 0.4.3",
++]
+ 
+ [[package]]
+ name = "fax"
+@@ -2439,6 +2467,12 @@ dependencies = [
+  "smallvec",
+ ]
+ 
++[[package]]
++name = "hashbrown"
++version = "0.14.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.15.5"
+@@ -3103,7 +3137,7 @@ dependencies = [
+  "bitflags 2.13.2",
+  "libc",
+  "plain",
+- "redox_syscall 0.9.4",
++ "redox_syscall 0.9.5",
+ ]
+ 
+ [[package]]
+@@ -3365,7 +3399,7 @@ version = "0.50.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+ dependencies = [
+- "windows-sys 0.59.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -3868,7 +3902,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+ dependencies = [
+  "libc",
+- "windows-sys 0.45.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -4422,9 +4456,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "redox_syscall"
+-version = "0.9.4"
++version = "0.9.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "737970939a87c6fa31e7acad13307bccbb017a073b695b6089a2c484f929e20e"
++checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+ dependencies = [
+  "bitflags 2.13.2",
+ ]
+@@ -4520,7 +4554,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -4577,7 +4611,7 @@ dependencies = [
+  "security-framework",
+  "security-framework-sys",
+  "webpki-root-certs",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -4636,6 +4670,16 @@ dependencies = [
+  "winapi-util",
+ ]
+ 
++[[package]]
++name = "santolv-office-collab"
++version = "0.1.0"
++dependencies = [
++ "js-sys",
++ "wasm-bindgen",
++ "web-sys",
++ "yrs",
++]
++
+ [[package]]
+ name = "schannel"
+ version = "0.1.30"
+@@ -4874,6 +4918,15 @@ dependencies = [
+  "version_check",
+ ]
+ 
++[[package]]
++name = "smallstr"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "862077b1e764f04c251fe82a2ef562fd78d7cadaeb072ca7c2bcaf7217b1ff3b"
++dependencies = [
++ "smallvec",
++]
++
+ [[package]]
+ name = "smallvec"
+ version = "1.16.2"
+@@ -5257,10 +5310,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+ dependencies = [
+  "fastrand",
+- "getrandom 0.3.4",
++ "getrandom 0.4.3",
+  "once_cell",
+  "rustix 1.1.5",
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -5389,9 +5442,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "tokio"
+-version = "1.53.2"
++version = "1.54.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e95f91fcc7a621e8b030f6aa23c71fe9838ae2fb4d8118b75602a328f5144044"
++checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+ dependencies = [
+  "pin-project-lite",
+ ]
+@@ -6222,7 +6275,7 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.52.0",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -6774,6 +6827,24 @@ dependencies = [
+  "synstructure",
+ ]
+ 
++[[package]]
++name = "yrs"
++version = "0.28.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "66d201de14c6b37b866118d07877abb471f07959c2c6a5cfb0f94235944804d3"
++dependencies = [
++ "arc-swap",
++ "async-lock",
++ "async-trait",
++ "dashmap",
++ "fastrand",
++ "serde",
++ "serde_json",
++ "smallstr",
++ "smallvec",
++ "thiserror 2.0.21",
++]
++
+ [[package]]
+ name = "zbus"
+ version = "5.19.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 675f184..ba6f1d1 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,6 +1,6 @@
+ [workspace]
+ resolver = "3"
+-members = ["crates/*", "apps/*", "xtask"]
++members = ["crates/*", "apps/*", "xtask", "santolv/collab"]
+ default-members = ["crates/*", "apps/deckcraft", "apps/deckcraft-cli"]
+ 
+ [workspace.package]
+diff --git a/apps/deckcraft-web/Cargo.toml b/apps/deckcraft-web/Cargo.toml
+index da9dc7d..280c7a0 100644
+--- a/apps/deckcraft-web/Cargo.toml
++++ b/apps/deckcraft-web/Cargo.toml
+@@ -23,6 +23,9 @@ craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "fd5e2
+ egui = { workspace = true }
+ log = { workspace = true }
+ serde_json = { workspace = true }
++serde = { workspace = true }
++# Santolv Services: real-time collaboration (Yrs) with the suite client.
++santolv-office-collab = { path = "../../santolv/collab" }
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+ # `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
+diff --git a/apps/deckcraft-web/src/collab.rs b/apps/deckcraft-web/src/collab.rs
+new file mode 100644
+index 0000000..0c84e4e
+--- /dev/null
++++ b/apps/deckcraft-web/src/collab.rs
+@@ -0,0 +1,1241 @@
++//! Real-time collaboration (Santolv Services): a Yrs document mirroring the open presentation,
++//! kept in step with the engine in both directions on every frame.
++//!
++//! - Local edits: after a command (`DocState::revision` moved), the slides that changed (by
++//!   pointer: unchanged slides keep their `Arc`) are compared shape by shape, and only what
++//!   changed is written to Yrs. The text of shapes and speaker notes is a Yrs text, changed with
++//!   the smallest splice, so two people typing in the same text box merge character by character.
++//! - Remote edits: the update is integrated and only the slides and shapes it touched are read
++//!   back into a copy of the presentation; the current slide, the selected shapes and the caret
++//!   follow what they were on (slide ids, sticky indices), so other people's work never moves
++//!   them. While a drag or an input method's composition is in progress, remote changes wait for
++//!   it to end: the engine builds those from the document they started on.
++//! - Undo/redo: the engine's undo puts back a snapshot of the whole presentation, which would
++//!   remove other people's work; while collaborating, a Yrs `UndoManager` takes back only this
++//!   user's changes.
++//!
++//! Layout: `order` (array of slide ids), `slides` (map id → map with `p`: the slide without its
++//! shapes and notes text, as JSON; `n`: the notes text; `o`: array of shape ids, back to front;
++//! `s`: map shape id → map with `p`: the shape without its text, as JSON, and `x`: its text),
++//! `deck` (map: the presentation without its slides, by field, as JSON) and `media` (map: media id
++//! → bytes). A text holds each run's characters with the run (without its text) as the `r`
++//! attribute, and ends every paragraph with a `\n` carrying the paragraph (without its runs) as
++//! the `p` attribute. Shared ids are this layer's own; the engine's slide and shape numbers are
++//! per copy (two people adding a shape at once can pick the same number), so each copy keeps its
++//! own and maps them.
++
++use std::cell::{Cell as Flag, RefCell};
++use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
++use std::rc::Rc;
++use std::sync::Arc;
++
++use deckcraft_engine::model::text::{Paragraph, Run, RunKind};
++use deckcraft_engine::model::{Presentation, Shape, ShapeId, Slide, SlideId};
++use deckcraft_engine::{Selection, Session};
++use santolv_office_collab::yrs::types::text::{Diff, YChange};
++use santolv_office_collab::yrs::types::{Attrs, Event, Events, PathSegment};
++use santolv_office_collab::yrs::undo::Options as UndoOptions;
++use santolv_office_collab::yrs::updates::decoder::Decode;
++#[cfg(target_arch = "wasm32")]
++use santolv_office_collab::yrs::updates::encoder::Encode;
++use santolv_office_collab::yrs::{
++    Any, Array, ArrayPrelim, ArrayRef, Assoc, DeepObservable, Doc, IndexedSequence, Map, MapPrelim, MapRef, OffsetKind, Options, Out,
++    ReadTxn, StickyIndex, Text, TextPrelim, TextRef, Transact, TransactionMut, UndoManager, Update,
++};
++use santolv_office_collab::LOCAL;
++#[cfg(target_arch = "wasm32")]
++use santolv_office_collab::{Inbound, Page};
++use serde_json::Value as Json;
++
++const REMOTE: &str = "santolv-remote";
++const UNDO_GROUP_MS: u64 = 600;
++
++#[cfg(target_arch = "wasm32")]
++#[derive(Default)]
++pub struct Requests {
++    /// Write the presentation's file now (autosave asked by the page).
++    pub save: bool,
++    /// Other people's changes (or an undo) changed the presentation: draw it again now, since
++    /// this frame's drawing was prepared before they arrived.
++    pub repaint: bool,
++}
++
++#[cfg(target_arch = "wasm32")]
++pub struct Collab {
++    page: Page,
++    initial: Option<u64>,
++    document: Option<u64>,
++    mirror: Option<Mirror>,
++    /// Messages kept while a drag or a composition is in progress.
++    held: Vec<Inbound>,
++}
++
++#[cfg(target_arch = "wasm32")]
++impl Collab {
++    /// `blank` is the presentation the editor started with (its `uid`): the host's file is the
++    /// next one, which can open in the very first frame.
++    pub fn connect(canvas: &str, ctx: egui::Context, blank: Option<u64>) -> Option<Self> {
++        let page = Page::connect("deckcraft", canvas, move || ctx.request_repaint())?;
++        Some(Self { page, initial: Some(blank.unwrap_or(0)), document: None, mirror: None, held: Vec::new() })
++    }
++
++    pub fn frame(&mut self, session: &mut Session) -> Requests {
++        let mut requests = Requests::default();
++        let Ok(doc) = session.doc() else { return requests };
++        let id = doc.uid;
++        match (self.initial, self.document) {
++            (None, _) => return requests,
++            (Some(initial), None) if id != initial => {
++                self.document = Some(id);
++                let mirror = Mirror::seed(&doc.doc);
++                mirror.last_revision.set(doc.revision);
++                self.page.post("opened", &[("seed", &mirror.state()), ("sv", &mirror.state_vector())]);
++                self.mirror = Some(mirror);
++            }
++            (Some(_), None) => return requests,
++            // Another presentation is active (opened or switched to): only the host's is shared.
++            (Some(_), Some(document)) if id != document => return requests,
++            _ => {}
++        }
++        let busy = doc.interaction.is_some() || doc.composition.is_some();
++        let Some(mirror) = self.mirror.as_mut() else { return requests };
++        // This frame's own edits first: what arrives next is built on them.
++        if session.doc().is_ok_and(|d| d.revision != mirror.last_revision.get()) {
++            mirror.capture(session);
++        }
++        self.held.extend(self.page.take());
++        if !busy {
++            let messages = std::mem::take(&mut self.held);
++            requests.repaint = !messages.is_empty();
++            for message in messages {
++                match message {
++                    Inbound::Remote(bytes) => {
++                        let kind = if mirror.integrate(session, &bytes) { "missing" } else { "state" };
++                        self.page.post(kind, &[("sv", &mirror.state_vector())]);
++                    }
++                    Inbound::Replace(bytes) => {
++                        let keep = mirror.keep(session);
++                        let mut replaced = Mirror::from_state(&bytes);
++                        replaced.rebuild(session, true, keep);
++                        *mirror = replaced;
++                        self.page.post("state", &[("sv", &mirror.state_vector())]);
++                    }
++                    Inbound::Save => requests.save = true,
++                }
++            }
++            if let Some(undo) = session.collab_undo.take() {
++                requests.repaint = true;
++                mirror.undo(session, undo);
++            }
++        }
++        for update in mirror.outgoing.borrow_mut().drain(..) {
++            self.page.post("local", &[("bytes", &update), ("sv", &mirror.state_vector())]);
++        }
++        requests
++    }
++}
++
++#[derive(Default)]
++struct Touched {
++    slides: BTreeSet<Arc<str>>,
++    shapes: BTreeSet<(Arc<str>, Arc<str>)>,
++    order: bool,
++    deck: bool,
++    media: bool,
++}
++
++/// Where the user is, kept across a rebuild.
++#[derive(Default)]
++struct Keep {
++    slide: Option<SlideId>,
++    /// The text being edited (its shared slide and shape, `None` for the notes), as anchor and
++    /// caret positions that follow other people's edits.
++    text: Option<(Arc<str>, Option<Arc<str>>, StickyIndex, StickyIndex)>,
++}
++
++struct Mirror {
++    doc: Doc,
++    order: ArrayRef,
++    slides: MapRef,
++    deck: MapRef,
++    media: MapRef,
++    /// The slides as last written to (or read from) Yrs, with their shared ids.
++    last: Vec<Arc<Slide>>,
++    ids: Vec<Arc<str>>,
++    /// For each shared slide: its shapes' engine ids and shared ids, back to front.
++    shape_ids: HashMap<Arc<str>, Vec<(ShapeId, Arc<str>)>>,
++    /// The presentation without its slides, as last synchronized, and each field's JSON.
++    skeleton: Presentation,
++    deck_json: BTreeMap<String, String>,
++    /// Media whose bytes are in Yrs (by id, with the address of the bytes sent).
++    media_sent: HashMap<u32, usize>,
++    last_revision: Flag<u64>,
++    outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
++    touched: Rc<RefCell<Touched>>,
++    undo: UndoManager,
++}
++
++fn new_id() -> Arc<str> {
++    santolv_office_collab::random_id().into()
++}
++
++fn is_local(txn: &TransactionMut) -> bool {
++    matches!(txn.origin(), Some(origin) if origin.as_ref() == LOCAL.as_bytes())
++}
++
++fn skeleton(p: &Presentation) -> Presentation {
++    let mut bare = p.clone();
++    bare.slides = Vec::new();
++    bare
++}
++
++fn bare_slide(slide: &Slide) -> Slide {
++    let mut bare = slide.clone();
++    bare.shapes = Vec::new();
++    bare.notes.paragraphs = Vec::new();
++    bare
++}
++
++fn bare_shape(shape: &Shape) -> Shape {
++    let mut bare = shape.clone();
++    if let Some(text) = &mut bare.text {
++        text.paragraphs = Vec::new();
++    }
++    bare
++}
++
++fn json<T: serde::Serialize>(value: &T) -> String {
++    serde_json::to_string(value).unwrap_or_default()
++}
++
++fn paragraphs(shape: &Shape) -> &[Paragraph] {
++    shape.text.as_ref().map_or(&[], |t| t.paragraphs.as_slice())
++}
++
++/// A text's characters with their formatting, as written to Yrs: `(character, attribute)`, the
++/// attribute an index into `attrs` (`("r" | "p", json)`).
++#[derive(Default)]
++struct Flat {
++    attrs: Vec<(&'static str, String)>,
++    index: HashMap<(&'static str, String), u32>,
++}
++
++impl Flat {
++    fn attr(&mut self, key: &'static str, json: String) -> u32 {
++        if let Some(&i) = self.index.get(&(key, json.clone())) {
++            return i;
++        }
++        let i = self.attrs.len() as u32;
++        self.attrs.push((key, json.clone()));
++        self.index.insert((key, json), i);
++        i
++    }
++
++    fn of(&mut self, paragraphs: &[Paragraph]) -> Vec<(char, u32)> {
++        let mut out = Vec::new();
++        for p in paragraphs {
++            for run in &p.runs {
++                let a = self.attr("r", json(&Run { text: String::new(), props: run.props.clone(), kind: run.kind.clone() }));
++                out.extend(run.content().chars().map(|c| (c, a)));
++            }
++            let a = self.attr("p", para_json(p));
++            out.push(('\n', a));
++        }
++        // A text body without paragraphs still has the end of its first one, so that two people
++        // starting to type in an empty box add to the same paragraph.
++        if paragraphs.is_empty() {
++            let a = self.attr("p", para_json(&Paragraph::default()));
++            out.push(('\n', a));
++        }
++        out
++    }
++
++    /// What a Yrs text holds now.
++    fn read<T: ReadTxn>(&mut self, text: &TextRef, txn: &T) -> Vec<(char, u32)> {
++        let mut out = Vec::new();
++        for Diff { insert, attributes, .. } in text.diff(txn, YChange::identity) {
++            let Out::Any(Any::String(s)) = insert else { continue };
++            let attr = |key: &str| match attributes.as_deref().and_then(|a| a.get(key)) {
++                Some(Any::String(json)) => Some(json.to_string()),
++                _ => None,
++            };
++            let a = match (attr("p"), attr("r")) {
++                (Some(p), _) => self.attr("p", p),
++                (None, Some(r)) => self.attr("r", r),
++                (None, None) => self.attr("r", String::new()),
++            };
++            out.extend(s.chars().map(|c| (c, a)));
++        }
++        out
++    }
++}
++
++fn para_json(p: &Paragraph) -> String {
++    json(&Paragraph {
++        level: p.level,
++        props: p.props.clone(),
++        runs: Vec::new(),
++        def_props: p.def_props.clone(),
++        end_props: p.end_props.clone(),
++    })
++}
++
++fn insert_flat(text: &TextRef, txn: &mut TransactionMut, mut at: u32, units: &[(char, u32)], flat: &Flat) {
++    let mut start = 0;
++    while start < units.len() {
++        let a = units[start].1;
++        let end = units[start..].iter().position(|u| u.1 != a).map_or(units.len(), |n| start + n);
++        let chunk: String = units[start..end].iter().map(|u| u.0).collect();
++        let (key, json) = &flat.attrs[a as usize];
++        let mut attrs = Attrs::new();
++        attrs.insert((*key).into(), Any::String(json.as_str().into()));
++        text.insert_with_attributes(txn, at, &chunk, attrs);
++        at += chunk.len() as u32;
++        start = end;
++    }
++}
++
++fn bytes(units: &[(char, u32)]) -> u32 {
++    units.iter().map(|u| u.0.len_utf8() as u32).sum()
++}
++
++/// Make a Yrs text hold `paragraphs`, with the smallest change.
++fn write_text(text: &TextRef, txn: &mut TransactionMut, paragraphs: &[Paragraph]) {
++    let mut flat = Flat::default();
++    let old = flat.read(text, txn);
++    let new = flat.of(paragraphs);
++    if old == new {
++        return;
++    }
++    // The characters kept are matched by themselves; a formatting change on them is a format,
++    // not a removal and insertion, so other people's typing around them stays.
++    let prefix = old.iter().zip(&new).take_while(|(a, b)| a.0 == b.0).count();
++    let room = old.len().min(new.len()) - prefix;
++    let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a.0 == b.0).count();
++    reformat(text, txn, 0, &old[..prefix], &new[..prefix], &flat);
++    let at = bytes(&old[..prefix]);
++    let removed = bytes(&old[prefix..old.len() - suffix]);
++    if removed > 0 {
++        text.remove_range(txn, at, removed);
++    }
++    let inserted = &new[prefix..new.len() - suffix];
++    insert_flat(text, txn, at, inserted, &flat);
++    reformat(text, txn, at + bytes(inserted), &old[old.len() - suffix..], &new[new.len() - suffix..], &flat);
++}
++
++/// Apply the formatting of `new` where it differs from `old` (the same characters), from byte
++/// `base`.
++fn reformat(text: &TextRef, txn: &mut TransactionMut, base: u32, old: &[(char, u32)], new: &[(char, u32)], flat: &Flat) {
++    let mut at = base;
++    let mut i = 0;
++    while i < new.len() {
++        if old[i].1 == new[i].1 {
++            at += new[i].0.len_utf8() as u32;
++            i += 1;
++            continue;
++        }
++        let a = new[i].1;
++        let end = (i..new.len()).find(|&j| new[j].1 != a || old[j].1 == a).unwrap_or(new.len());
++        let len = bytes(&new[i..end]);
++        let (key, json) = &flat.attrs[a as usize];
++        let mut attrs = Attrs::new();
++        attrs.insert((*key).into(), Any::String(json.as_str().into()));
++        attrs.insert((if *key == "p" { "r" } else { "p" }).into(), Any::Null);
++        text.format(txn, at, len, attrs);
++        at += len;
++        i = end;
++    }
++}
++
++fn read_text<T: ReadTxn>(text: &TextRef, txn: &T) -> Vec<Paragraph> {
++    let mut out = Vec::new();
++    let mut runs: Vec<Run> = Vec::new();
++    for Diff { insert, attributes, .. } in text.diff(txn, YChange::identity) {
++        let Out::Any(Any::String(s)) = insert else { continue };
++        let attr = |key: &str| match attributes.as_deref().and_then(|a| a.get(key)) {
++            Some(Any::String(json)) => Some(json.clone()),
++            _ => None,
++        };
++        if let Some(p) = attr("p") {
++            for _ in s.chars().filter(|c| *c == '\n') {
++                let mut paragraph: Paragraph = serde_json::from_str(&p).unwrap_or_default();
++                paragraph.runs = std::mem::take(&mut runs);
++                paragraph.normalize();
++                out.push(paragraph);
++            }
++            continue;
++        }
++        let run: Run = attr("r").and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_else(|| Run::new(""));
++        if run.kind == RunKind::Break {
++            runs.extend(s.chars().map(|_| Run { text: String::new(), props: run.props.clone(), kind: RunKind::Break }));
++        } else {
++            runs.push(Run { text: s.to_string(), ..run });
++        }
++    }
++    // Text left after the last paragraph's end (someone removed it while another typed in it).
++    if !runs.is_empty() {
++        let mut paragraph = Paragraph { runs, ..Default::default() };
++        paragraph.normalize();
++        out.push(paragraph);
++    }
++    // The end of the first paragraph an empty body is written with (see `Flat::of`).
++    if out.len() == 1 && out[0] == Paragraph::default() {
++        out.clear();
++    }
++    out
++}
++
++/// The byte offset in a text of a (paragraph, character) position.
++fn offset_of(paragraphs: &[Paragraph], (para, ch): (usize, usize)) -> u32 {
++    let mut at = 0;
++    for p in paragraphs.iter().take(para) {
++        at += p.text().len() + 1;
++    }
++    if let Some(p) = paragraphs.get(para) {
++        at += p.text().chars().take(ch).map(char::len_utf8).sum::<usize>();
++    }
++    at as u32
++}
++
++/// The (paragraph, character) position of a byte offset in a text.
++fn position_of(paragraphs: &[Paragraph], offset: usize) -> (usize, usize) {
++    let mut rest = offset;
++    for (i, p) in paragraphs.iter().enumerate() {
++        let text = p.text();
++        if rest <= text.len() {
++            let mut end = rest;
++            while !text.is_char_boundary(end) {
++                end -= 1;
++            }
++            return (i, text[..end].chars().count());
++        }
++        rest -= text.len() + 1;
++    }
++    match paragraphs.last() {
++        Some(p) => (paragraphs.len() - 1, p.char_len()),
++        None => (0, 0),
++    }
++}
++
++/// Make a Yrs array of ids hold `ids`, with the smallest change (so concurrent insertions both
++/// stay).
++fn write_order(array: &ArrayRef, txn: &mut TransactionMut, ids: &[Arc<str>]) {
++    let old = read_ids(array, txn);
++    if old == ids {
++        return;
++    }
++    let prefix = old.iter().zip(ids).take_while(|(a, b)| a == b).count();
++    let room = old.len().min(ids.len()) - prefix;
++    let suffix = old.iter().rev().zip(ids.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
++    let removed = old.len() - suffix - prefix;
++    if removed > 0 {
++        array.remove_range(txn, prefix as u32, removed as u32);
++    }
++    for (k, id) in ids[prefix..ids.len() - suffix].iter().enumerate() {
++        array.insert(txn, (prefix + k) as u32, id.as_ref());
++    }
++}
++
++/// The ids in a Yrs array, each once (two people moving the same item can leave it twice).
++fn read_ids<T: ReadTxn>(array: &ArrayRef, txn: &T) -> Vec<Arc<str>> {
++    let mut seen = HashSet::new();
++    array
++        .iter(txn)
++        .filter_map(|v| match v {
++            Out::Any(Any::String(id)) => Some(id),
++            _ => None,
++        })
++        .filter(|id| seen.insert(id.clone()))
++        .collect()
++}
++
++fn child_map<T: ReadTxn>(map: &MapRef, txn: &T, key: &str) -> Option<MapRef> {
++    match map.get(txn, key)? {
++        Out::YMap(m) => Some(m),
++        _ => None,
++    }
++}
++
++fn child_text<T: ReadTxn>(map: &MapRef, txn: &T, key: &str) -> Option<TextRef> {
++    match map.get(txn, key)? {
++        Out::YText(t) => Some(t),
++        _ => None,
++    }
++}
++
++fn child_array<T: ReadTxn>(map: &MapRef, txn: &T, key: &str) -> Option<ArrayRef> {
++    match map.get(txn, key)? {
++        Out::YArray(a) => Some(a),
++        _ => None,
++    }
++}
++
++fn write_shape(shapes: &MapRef, txn: &mut TransactionMut, id: &str, shape: &Shape) {
++    let map = shapes.insert(txn, id, MapPrelim::default());
++    map.insert(txn, "p", json(&bare_shape(shape)));
++    let text = map.insert(txn, "x", TextPrelim::new(""));
++    write_text(&text, txn, paragraphs(shape));
++}
++
++fn update_shape(shapes: &MapRef, txn: &mut TransactionMut, id: &str, old: &Shape, new: &Shape) {
++    let Some(map) = child_map(shapes, txn, id) else {
++        write_shape(shapes, txn, id, new);
++        return;
++    };
++    let bare = bare_shape(new);
++    if bare_shape(old) != bare {
++        map.insert(txn, "p", json(&bare));
++    }
++    if paragraphs(old) != paragraphs(new) {
++        let text = match child_text(&map, txn, "x") {
++            Some(text) => text,
++            None => map.insert(txn, "x", TextPrelim::new("")),
++        };
++        write_text(&text, txn, paragraphs(new));
++    }
++}
++
++/// Write a new slide; returns its shapes' ids.
++fn write_slide(slides: &MapRef, txn: &mut TransactionMut, id: &str, slide: &Slide) -> Vec<(ShapeId, Arc<str>)> {
++    let map = slides.insert(txn, id, MapPrelim::default());
++    map.insert(txn, "p", json(&bare_slide(slide)));
++    let notes = map.insert(txn, "n", TextPrelim::new(""));
++    write_text(&notes, txn, &slide.notes.paragraphs);
++    let order = map.insert(txn, "o", ArrayPrelim::default());
++    let shapes = map.insert(txn, "s", MapPrelim::default());
++    let mut ids = Vec::with_capacity(slide.shapes.len());
++    for (i, shape) in slide.shapes.iter().enumerate() {
++        let shape_id = new_id();
++        order.insert(txn, i as u32, shape_id.as_ref());
++        write_shape(&shapes, txn, &shape_id, shape);
++        ids.push((shape.id, shape_id));
++    }
++    ids
++}
++
++fn update_slide(slides: &MapRef, txn: &mut TransactionMut, id: &str, old: &Slide, new: &Slide, ids: &mut Vec<(ShapeId, Arc<str>)>) {
++    let Some(map) = child_map(slides, txn, id) else {
++        *ids = write_slide(slides, txn, id, new);
++        return;
++    };
++    let (Some(order), Some(shapes)) = (child_array(&map, txn, "o"), child_map(&map, txn, "s")) else {
++        *ids = write_slide(slides, txn, id, new);
++        return;
++    };
++    let bare = bare_slide(new);
++    if bare_slide(old) != bare {
++        map.insert(txn, "p", json(&bare));
++    }
++    if old.notes.paragraphs != new.notes.paragraphs {
++        let notes = match child_text(&map, txn, "n") {
++            Some(text) => text,
++            None => map.insert(txn, "n", TextPrelim::new("")),
++        };
++        write_text(&notes, txn, &new.notes.paragraphs);
++    }
++    let known: HashMap<ShapeId, Arc<str>> = ids.iter().cloned().collect();
++    let before: HashMap<ShapeId, &Shape> = old.shapes.iter().map(|s| (s.id, s)).collect();
++    let mut now = Vec::with_capacity(new.shapes.len());
++    for shape in &new.shapes {
++        match known.get(&shape.id) {
++            Some(shape_id) => {
++                match before.get(&shape.id) {
++                    Some(old) if *old == shape => {}
++                    Some(old) => update_shape(&shapes, txn, shape_id, old, shape),
++                    None => write_shape(&shapes, txn, shape_id, shape),
++                }
++                now.push((shape.id, shape_id.clone()));
++            }
++            None => {
++                let shape_id = new_id();
++                write_shape(&shapes, txn, &shape_id, shape);
++                now.push((shape.id, shape_id));
++            }
++        }
++    }
++    for (engine_id, shape_id) in ids.iter() {
++        if !now.iter().any(|(e, _)| e == engine_id) {
++            shapes.remove(txn, shape_id);
++        }
++    }
++    let order_ids: Vec<Arc<str>> = now.iter().map(|(_, s)| s.clone()).collect();
++    write_order(&order, txn, &order_ids);
++    *ids = now;
++}
++
++fn deck_fields(p: &Presentation) -> BTreeMap<String, String> {
++    match serde_json::to_value(skeleton(p)) {
++        Ok(Json::Object(fields)) => fields.into_iter().filter(|(k, _)| k != "slides").map(|(k, v)| (k, v.to_string())).collect(),
++        _ => BTreeMap::new(),
++    }
++}
++
++/// The presentation with the shared fields put in (its slides and media bytes kept).
++fn patch_deck(p: &Presentation, values: &BTreeMap<String, String>) -> Option<Presentation> {
++    let Ok(Json::Object(mut fields)) = serde_json::to_value(skeleton(p)) else { return None };
++    let mut changed = false;
++    for (key, json) in values {
++        let Ok(value) = serde_json::from_str::<Json>(json) else { continue };
++        if fields.get(key) != Some(&value) {
++            fields.insert(key.clone(), value);
++            changed = true;
++        }
++    }
++    if !changed {
++        return None;
++    }
++    let mut patched: Presentation = serde_json::from_value(Json::Object(fields)).ok()?;
++    patched.slides = p.slides.clone();
++    // Media bytes are not in the JSON: those already here stay.
++    for item in &mut patched.media {
++        if let Some(old) = p.media.iter().find(|m| m.id == item.id) {
++            item.data = old.data.clone();
++        }
++    }
++    Some(patched)
++}
++
++fn contains(shapes: &[Shape], id: ShapeId) -> bool {
++    shapes.iter().any(|s| s.id == id || contains(s.children(), id))
++}
++
++fn max_id(shapes: &[Shape]) -> u32 {
++    shapes.iter().map(|s| s.id.0.max(max_id(s.children()))).max().unwrap_or(0)
++}
++
++impl Mirror {
++    fn empty() -> Self {
++        let doc = Doc::with_options(Options { offset_kind: OffsetKind::Bytes, ..Options::default() });
++        let order = doc.get_or_insert_array("order");
++        let slides = doc.get_or_insert_map("slides");
++        let deck = doc.get_or_insert_map("deck");
++        let media = doc.get_or_insert_map("media");
++        let outgoing: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
++        let sent = outgoing.clone();
++        let _ = doc.observe_update_v1("santolv-out", move |txn, event| {
++            if !matches!(txn.origin(), Some(origin) if origin.as_ref() == REMOTE.as_bytes()) {
++                sent.borrow_mut().push(event.update.clone());
++            }
++        });
++        let touched: Rc<RefCell<Touched>> = Rc::default();
++        {
++            let touched = touched.clone();
++            slides.observe_deep("slides", move |txn: &TransactionMut, events: &Events| {
++                // The editor already has its own edits; everything else must reach it.
++                if is_local(txn) {
++                    return;
++                }
++                let mut touched = touched.borrow_mut();
++                for event in events.iter() {
++                    let path: Vec<PathSegment> = event.path().into_iter().collect();
++                    match path.as_slice() {
++                        // Slides added or removed.
++                        [] => {
++                            if let Event::Map(map) = event {
++                                touched.slides.extend(map.keys(txn).keys().cloned());
++                            }
++                        }
++                        // Shapes added or removed.
++                        [PathSegment::Key(slide), PathSegment::Key(field)] if field.as_ref() == "s" => {
++                            touched.slides.insert(slide.clone());
++                            if let Event::Map(map) = event {
++                                for shape in map.keys(txn).keys() {
++                                    touched.shapes.insert((slide.clone(), shape.clone()));
++                                }
++                            }
++                        }
++                        // A shape's settings or text.
++                        [PathSegment::Key(slide), PathSegment::Key(field), PathSegment::Key(shape), ..] if field.as_ref() == "s" => {
++                            touched.slides.insert(slide.clone());
++                            touched.shapes.insert((slide.clone(), shape.clone()));
++                        }
++                        // The slide's settings, notes or shape order.
++                        [PathSegment::Key(slide), ..] => {
++                            touched.slides.insert(slide.clone());
++                        }
++                        _ => {}
++                    }
++                }
++            });
++        }
++        for which in 0u8..3 {
++            let touched = touched.clone();
++            let observer = move |txn: &TransactionMut, _: &Events| {
++                if !is_local(txn) {
++                    let mut touched = touched.borrow_mut();
++                    match which {
++                        0 => touched.order = true,
++                        1 => touched.deck = true,
++                        _ => touched.media = true,
++                    }
++                }
++            };
++            match which {
++                0 => order.observe_deep("order", observer),
++                1 => deck.observe_deep("deck", observer),
++                _ => media.observe_deep("media", observer),
++            }
++        }
++        let options = UndoOptions {
++            capture_timeout_millis: UNDO_GROUP_MS,
++            tracked_origins: [LOCAL.into()].into_iter().collect(),
++            capture_transaction: None,
++            timestamp: Arc::new(santolv_office_collab::now_ms),
++            init_undo_stack: Vec::new(),
++            init_redo_stack: Vec::new(),
++        };
++        let mut undo = UndoManager::with_options(options);
++        undo.expand_scope(&doc, &order);
++        undo.expand_scope(&doc, &slides);
++        undo.expand_scope(&doc, &deck);
++        undo.expand_scope(&doc, &media);
++        Mirror {
++            doc,
++            order,
++            slides,
++            deck,
++            media,
++            last: Vec::new(),
++            ids: Vec::new(),
++            shape_ids: HashMap::new(),
++            skeleton: Presentation::default(),
++            deck_json: BTreeMap::new(),
++            media_sent: HashMap::new(),
++            last_revision: Flag::new(0),
++            outgoing,
++            touched,
++            undo,
++        }
++    }
++
++    fn seed(p: &Arc<Presentation>) -> Self {
++        let mut mirror = Self::empty();
++        {
++            let doc = mirror.doc.clone();
++            let mut txn = doc.transact_mut_with(LOCAL);
++            for (i, slide) in p.slides.iter().enumerate() {
++                let id = new_id();
++                mirror.order.insert(&mut txn, i as u32, id.as_ref());
++                let shapes = write_slide(&mirror.slides, &mut txn, &id, slide);
++                mirror.shape_ids.insert(id.clone(), shapes);
++                mirror.ids.push(id);
++            }
++            mirror.last = p.slides.clone();
++            mirror.write_deck(&mut txn, p);
++        }
++        mirror.undo.clear_all();
++        mirror.outgoing.borrow_mut().clear();
++        mirror
++    }
++
++    fn from_state(bytes: &[u8]) -> Self {
++        let mirror = Self::empty();
++        if let Ok(update) = Update::decode_v1(bytes) {
++            let _ = mirror.doc.transact_mut_with(REMOTE).apply_update(update);
++        }
++        mirror
++    }
++
++    fn state(&self) -> Vec<u8> {
++        self.doc.transact().encode_state_as_update_v1(&Default::default())
++    }
++
++    #[cfg(target_arch = "wasm32")]
++    fn state_vector(&self) -> Vec<u8> {
++        self.doc.transact().state_vector().encode_v1()
++    }
++
++    fn integrate(&mut self, session: &mut Session, bytes: &[u8]) -> bool {
++        let Ok(update) = Update::decode_v1(bytes) else { return false };
++        let keep = self.keep(session);
++        let missing = {
++            let mut txn = self.doc.transact_mut_with(REMOTE);
++            if txn.apply_update(update).is_err() {
++                return false;
++            }
++            txn.has_missing_updates()
++        };
++        self.rebuild(session, false, keep);
++        missing
++    }
++
++    fn undo(&mut self, session: &mut Session, undo: bool) {
++        let keep = self.keep(session);
++        let changed = if undo { self.undo.undo_blocking() } else { self.undo.redo_blocking() };
++        if changed {
++            self.rebuild(session, false, keep);
++        }
++    }
++
++    /// Where the user is, in terms that survive other people's edits.
++    fn keep(&self, session: &Session) -> Keep {
++        let Ok(st) = session.doc() else { return Keep::default() };
++        let sel = &st.selection;
++        let mut keep = Keep { slide: st.doc.slides.get(sel.slide).map(|s| s.id), text: None };
++        let Some(t) = &sel.text else { return keep };
++        if t.cell.is_some() || sel.target != deckcraft_engine::Target::Slides {
++            return keep;
++        }
++        let (Some(slide_id), Some(slide)) = (self.ids.get(sel.slide), self.last.get(sel.slide)) else { return keep };
++        let txn = self.doc.transact();
++        let Some(map) = child_map(&self.slides, &txn, slide_id) else { return keep };
++        let (shape_id, text, body) = if t.notes {
++            (None, child_text(&map, &txn, "n"), slide.notes.paragraphs.as_slice())
++        } else {
++            let Some((_, shape_id)) = self.shape_ids.get(slide_id).and_then(|ids| ids.iter().find(|(e, _)| *e == t.shape)) else {
++                return keep;
++            };
++            let Some(shape) = slide.shapes.iter().find(|s| s.id == t.shape) else { return keep };
++            let text = child_map(&map, &txn, "s").and_then(|s| child_map(&s, &txn, shape_id)).and_then(|s| child_text(&s, &txn, "x"));
++            (Some(shape_id.clone()), text, paragraphs(shape))
++        };
++        let Some(text) = text else { return keep };
++        // Held by the character before: the caret stays after what this user just typed, even
++        // when someone else types at the same place.
++        let sticky = |pos| text.sticky_index(&txn, offset_of(body, pos), Assoc::Before);
++        if let (Some(anchor), Some(caret)) = (sticky(t.anchor), sticky(t.caret)) {
++            keep.text = Some((slide_id.clone(), shape_id, anchor, caret));
++        }
++        keep
++    }
++
++    /// Write this frame's local edits into Yrs.
++    fn capture(&mut self, session: &Session) {
++        let Ok(st) = session.doc() else { return };
++        let p = st.doc.clone();
++        let doc = self.doc.clone();
++        let mut txn = doc.transact_mut_with(LOCAL);
++        let by_slide: HashMap<SlideId, usize> = self.last.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
++        let mut ids = Vec::with_capacity(p.slides.len());
++        for slide in &p.slides {
++            match by_slide.get(&slide.id) {
++                Some(&i) => {
++                    let id = self.ids[i].clone();
++                    if !Arc::ptr_eq(&self.last[i], slide) {
++                        let shapes = self.shape_ids.entry(id.clone()).or_default();
++                        update_slide(&self.slides, &mut txn, &id, &self.last[i], slide, shapes);
++                    }
++                    ids.push(id);
++                }
++                None => {
++                    let id = new_id();
++                    let shapes = write_slide(&self.slides, &mut txn, &id, slide);
++                    self.shape_ids.insert(id.clone(), shapes);
++                    ids.push(id);
++                }
++            }
++        }
++        for id in &self.ids {
++            if !ids.contains(id) {
++                self.slides.remove(&mut txn, id);
++                self.shape_ids.remove(id);
++            }
++        }
++        write_order(&self.order, &mut txn, &ids);
++        self.write_deck(&mut txn, &p);
++        drop(txn);
++        self.ids = ids;
++        self.last = p.slides.clone();
++        self.last_revision.set(st.revision);
++    }
++
++    /// The presentation's other fields that changed, whole (last writer wins), and new media.
++    fn write_deck(&mut self, txn: &mut TransactionMut, p: &Presentation) {
++        let bare = skeleton(p);
++        if bare != self.skeleton {
++            for (field, json) in deck_fields(p) {
++                if self.deck_json.get(&field) != Some(&json) {
++                    self.deck.insert(txn, field.as_str(), json.as_str());
++                    self.deck_json.insert(field, json);
++                }
++            }
++            self.skeleton = bare;
++        }
++        for item in &p.media {
++            let address = Arc::as_ptr(&item.data) as usize;
++            if self.media_sent.get(&item.id.0) != Some(&address) {
++                self.media.insert(txn, item.id.0.to_string(), Any::Buffer(Arc::from(item.data.as_slice())));
++                self.media_sent.insert(item.id.0, address);
++            }
++        }
++    }
++
++    /// Put what remote updates (or undo) changed into the engine's presentation.
++    fn rebuild(&mut self, session: &mut Session, everything: bool, keep: Keep) {
++        let touched = std::mem::take(&mut *self.touched.borrow_mut());
++        if !everything && touched.slides.is_empty() && touched.shapes.is_empty() && !touched.order && !touched.deck && !touched.media {
++            return;
++        }
++        let Ok(st) = session.doc() else { return };
++        let mut p: Presentation = (*st.doc).clone();
++        let mut selection: Selection = st.selection.clone();
++        let txn = self.doc.transact();
++        if everything || touched.deck {
++            let mut values = BTreeMap::new();
++            for (key, value) in self.deck.iter(&txn) {
++                if let Out::Any(Any::String(json)) = value {
++                    values.insert(key.to_string(), json.to_string());
++                }
++            }
++            if let Some(patched) = patch_deck(&p, &values) {
++                p = patched;
++            }
++            self.deck_json = values;
++        }
++        if everything || touched.deck || touched.media {
++            for item in &mut p.media {
++                if let Some(Out::Any(Any::Buffer(data))) = self.media.get(&txn, &item.id.0.to_string())
++                    && item.data.as_slice() != data.as_ref()
++                {
++                    item.data = Arc::new(data.to_vec());
++                }
++                self.media_sent.insert(item.id.0, Arc::as_ptr(&item.data) as usize);
++            }
++        }
++        let ids = read_ids(&self.order, &txn);
++        let known: HashMap<&str, usize> = self.ids.iter().enumerate().map(|(i, id)| (id.as_ref(), i)).collect();
++        let mut next = p.next_id.max(1);
++        let mut used_slides: HashSet<SlideId> = HashSet::new();
++        let mut slides = Vec::with_capacity(ids.len());
++        let mut shape_ids = HashMap::new();
++        for id in &ids {
++            let old = known.get(id.as_ref()).map(|&i| &self.last[i]);
++            let unchanged = !everything && !touched.slides.contains(id);
++            let slide = match old {
++                Some(old) if unchanged => {
++                    shape_ids.insert(id.clone(), self.shape_ids.get(id).cloned().unwrap_or_default());
++                    old.clone()
++                }
++                _ => {
++                    let old_ids = self.shape_ids.get(id).cloned().unwrap_or_default();
++                    let Some((mut slide, shapes)) = self.read_slide(&txn, id, old.map(AsRef::as_ref), &old_ids, &touched, everything, &mut next)
++                    else {
++                        continue;
++                    };
++                    if let Some(old) = old {
++                        slide.id = old.id;
++                    }
++                    shape_ids.insert(id.clone(), shapes);
++                    Arc::new(slide)
++                }
++            };
++            slides.push(slide);
++        }
++        // Slide numbers are per copy: a new one taken by another slide gets a free number.
++        for slide in &mut slides {
++            if !used_slides.insert(slide.id) {
++                let s = Arc::make_mut(slide);
++                s.id = SlideId(next);
++                next += 1;
++                used_slides.insert(s.id);
++            }
++        }
++        // Text positions, resolved before the transaction ends.
++        let text_at = keep.text.as_ref().and_then(|(slide_id, shape_id, anchor, caret)| {
++            let index = ids.iter().position(|id| id == slide_id)?;
++            let slide = slides.get(index)?;
++            let body: &[Paragraph] = match shape_id {
++                None => &slide.notes.paragraphs,
++                Some(shape_id) => {
++                    let engine = shape_ids.get(slide_id)?.iter().find(|(_, s)| s == shape_id)?.0;
++                    paragraphs(slide.shapes.iter().find(|s| s.id == engine)?)
++                }
++            };
++            let anchor = position_of(body, anchor.get_offset(&txn)?.index as usize);
++            let caret = position_of(body, caret.get_offset(&txn)?.index as usize);
++            Some((index, anchor, caret))
++        });
++        drop(txn);
++        let top = slides.iter().map(|s| s.id.0.max(max_id(&s.shapes))).max().unwrap_or(0);
++        p.next_id = next.max(top + 1);
++        p.slides = slides;
++        // The user stays on the slide they were on, with what is still there selected.
++        if let Some(index) = keep.slide.and_then(|id| p.slides.iter().position(|s| s.id == id)) {
++            selection.slide = index;
++        }
++        selection.slide = selection.slide.min(p.slides.len().saturating_sub(1));
++        selection.slides.retain(|id| p.slide(*id).is_some());
++        let current: &[Shape] = p.slides.get(selection.slide).map_or(&[], |s| s.shapes.as_slice());
++        if selection.target == deckcraft_engine::Target::Slides {
++            selection.shapes.retain(|id| contains(current, *id));
++            if selection.cells.is_some_and(|(id, _, _)| !contains(current, id)) {
++                selection.cells = None;
++            }
++            match (&mut selection.text, text_at) {
++                (Some(t), Some((index, anchor, caret))) if index == selection.slide => {
++                    t.anchor = anchor;
++                    t.caret = caret;
++                    t.line_end = None;
++                }
++                (Some(t), _) if !t.notes && !contains(current, t.shape) => selection.text = None,
++                (Some(t), _) if t.cell.is_none() => {
++                    // Keep the positions inside the text as it is now.
++                    let body: &[Paragraph] = if t.notes {
++                        p.slides.get(selection.slide).map_or(&[], |s| s.notes.paragraphs.as_slice())
++                    } else {
++                        current.iter().find(|s| s.id == t.shape).map_or(&[], paragraphs)
++                    };
++                    let clamp = |(para, ch): (usize, usize)| match body.get(para) {
++                        Some(p) => (para, ch.min(p.char_len())),
++                        None => body.last().map_or((0, 0), |p| (body.len() - 1, p.char_len())),
++                    };
++                    t.anchor = clamp(t.anchor);
++                    t.caret = clamp(t.caret);
++                }
++                _ => {}
++            }
++        }
++        let Ok(st) = session.doc_mut() else { return };
++        st.doc = Arc::new(p);
++        st.selection = selection;
++        st.last_duplicate = None;
++        st.revision += 1;
++        self.last = st.doc.slides.clone();
++        self.ids = ids;
++        self.shape_ids = shape_ids;
++        self.skeleton = skeleton(&st.doc);
++        self.last_revision.set(st.revision);
++    }
++
++    /// A slide as Yrs holds it, reusing the shapes that did not change.
++    #[allow(clippy::too_many_arguments)]
++    fn read_slide<T: ReadTxn>(
++        &self,
++        txn: &T,
++        id: &Arc<str>,
++        old: Option<&Slide>,
++        old_ids: &[(ShapeId, Arc<str>)],
++        touched: &Touched,
++        everything: bool,
++        next: &mut u32,
++    ) -> Option<(Slide, Vec<(ShapeId, Arc<str>)>)> {
++        let map = child_map(&self.slides, txn, id)?;
++        let Out::Any(Any::String(props)) = map.get(txn, "p")? else { return None };
++        let mut slide: Slide = serde_json::from_str(&props).ok()?;
++        if let Some(notes) = child_text(&map, txn, "n") {
++            slide.notes.paragraphs = read_text(&notes, txn);
++        }
++        let order = child_array(&map, txn, "o").map(|o| read_ids(&o, txn)).unwrap_or_default();
++        let shapes = child_map(&map, txn, "s");
++        let before: HashMap<ShapeId, &Shape> = old.map(|s| s.shapes.iter().map(|sh| (sh.id, sh)).collect()).unwrap_or_default();
++        let mut used = HashSet::new();
++        let mut ids = Vec::with_capacity(order.len());
++        for shape_id in order {
++            let engine = old_ids.iter().find(|(_, s)| *s == shape_id).map(|(e, _)| *e);
++            let reuse = !everything && !touched.shapes.contains(&(id.clone(), shape_id.clone()));
++            let shape = match engine.and_then(|e| before.get(&e)) {
++                Some(old) if reuse => (*old).clone(),
++                _ => {
++                    let Some(map) = shapes.as_ref().and_then(|s| child_map(s, txn, &shape_id)) else { continue };
++                    let Some(Out::Any(Any::String(props))) = map.get(txn, "p") else { continue };
++                    let Ok(mut shape) = serde_json::from_str::<Shape>(&props) else { continue };
++                    if let (Some(text), Some(x)) = (&mut shape.text, child_text(&map, txn, "x")) {
++                        text.paragraphs = read_text(&x, txn);
++                    }
++                    if let Some(e) = engine {
++                        shape.id = e;
++                    }
++                    shape
++                }
++            };
++            let mut shape = shape;
++            if !used.insert(shape.id) {
++                shape.id = ShapeId(*next);
++                *next += 1;
++                used.insert(shape.id);
++            }
++            ids.push((shape.id, shape_id));
++            slide.shapes.push(shape);
++        }
++        Some((slide, ids))
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    struct Peer {
++        session: Session,
++        mirror: Mirror,
++    }
++
++    fn deck_session() -> Session {
++        let mut session = Session::new();
++        session.execute("file.new", &json!({})).unwrap();
++        session.collaborating = true;
++        session
++    }
++
++    impl Peer {
++        fn seeding() -> (Self, Vec<u8>) {
++            let session = deck_session();
++            let mirror = Mirror::seed(&session.doc().unwrap().doc);
++            mirror.last_revision.set(session.doc().unwrap().revision);
++            let seed = mirror.state();
++            (Peer { session, mirror }, seed)
++        }
++        fn joining(state: &[u8]) -> Self {
++            let mut session = deck_session();
++            let mut mirror = Mirror::from_state(state);
++            mirror.rebuild(&mut session, true, Keep::default());
++            Peer { session, mirror }
++        }
++        fn after(&mut self) {
++            if let Some(undo) = self.session.collab_undo.take() {
++                self.mirror.undo(&mut self.session, undo);
++            }
++            if self.session.doc().unwrap().revision != self.mirror.last_revision.get() {
++                self.mirror.capture(&self.session);
++            }
++        }
++        fn run(&mut self, id: &str, params: Json) {
++            self.session.execute(id, &params).unwrap();
++            self.after();
++        }
++        /// Put the caret in the first shape of the slide at `ch` of its first paragraph.
++        fn edit(&mut self, shape: usize, ch: usize) {
++            let st = self.session.doc_mut().unwrap();
++            let id = st.doc.slides[st.selection.slide].shapes[shape].id;
++            st.selection.shapes = vec![id];
++            st.selection.text = Some(deckcraft_engine::TextSel { shape: id, anchor: (0, ch), caret: (0, ch), ..Default::default() });
++        }
++        fn type_text(&mut self, text: &str) {
++            self.run("text.insert", json!({"text": text}));
++        }
++        fn outgoing(&self) -> Vec<Vec<u8>> {
++            self.mirror.outgoing.borrow_mut().drain(..).collect()
++        }
++        fn receive(&mut self, updates: &[Vec<u8>]) {
++            for update in updates {
++                self.mirror.integrate(&mut self.session, update);
++            }
++        }
++        fn texts(&self) -> Vec<String> {
++            let st = self.session.doc().unwrap();
++            st.doc.slides[st.selection.slide].shapes.iter().map(|s| s.text.as_ref().map(|t| t.text()).unwrap_or_default()).collect()
++        }
++        fn slides(&self) -> usize {
++            self.session.doc().unwrap().doc.slides.len()
++        }
++        fn caret(&self) -> (usize, usize) {
++            self.session.doc().unwrap().selection.text.as_ref().unwrap().caret
++        }
++    }
++
++    fn exchange(a: &mut Peer, b: &mut Peer) {
++        let (from_a, from_b) = (a.outgoing(), b.outgoing());
++        b.receive(&from_a);
++        a.receive(&from_b);
++    }
++
++    #[test]
++    fn a_joining_editor_gets_the_whole_presentation() {
++        let (a, seed) = Peer::seeding();
++        let b = Peer::joining(&seed);
++        assert_eq!(a.session.doc().unwrap().doc.slides.len(), b.slides());
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.session.doc().unwrap().doc.slides[0], b.session.doc().unwrap().doc.slides[0]);
++    }
++
++    #[test]
++    fn typing_at_once_in_one_text_box_merges_and_the_caret_follows_its_text() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        assert!(!a.texts().is_empty(), "the new presentation has placeholders");
++        a.edit(0, 0);
++        b.edit(0, 0);
++        a.type_text("Hola");
++        b.type_text(" mundo");
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        let text = &a.texts()[0];
++        assert!(text.contains("Hola") && text.contains(" mundo"), "{text}");
++        // Each caret stays after what its user typed.
++        let (pa, pb) = (text.find("Hola").unwrap() + 4, text.find(" mundo").unwrap() + 6);
++        assert_eq!(a.caret(), (0, text[..pa].chars().count()));
++        assert_eq!(b.caret(), (0, text[..pb].chars().count()));
++        a.type_text("!");
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++    }
++
++    #[test]
++    fn bold_and_moves_reach_the_other_while_both_type() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.edit(0, 0);
++        a.type_text("Título");
++        exchange(&mut a, &mut b);
++        // A bolds the title while B types after it and moves the subtitle.
++        {
++            let st = a.session.doc_mut().unwrap();
++            let t = st.selection.text.as_mut().unwrap();
++            t.anchor = (0, 0);
++            t.caret = (0, 6);
++        }
++        a.run("format.bold", json!({"on": true}));
++        b.edit(0, 6);
++        b.type_text(" nuevo");
++        let subtitle = b.session.doc().unwrap().doc.slides[0].shapes[1].id;
++        b.session.doc_mut().unwrap().selection.text = None;
++        b.run("shape.move", json!({"dx": 10.0, "dy": 0.0, "ids": [subtitle.0]}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.texts()[0], "Título nuevo");
++        let (da, db) = (&a.session.doc().unwrap().doc, &b.session.doc().unwrap().doc);
++        assert_eq!(da.slides[0], db.slides[0]);
++        let runs = &da.slides[0].shapes[0].text.as_ref().unwrap().paragraphs[0].runs;
++        // What B typed right after the bold word may join it, as in a word processor; both agree.
++        assert!(runs[0].text.starts_with("Título"));
++        assert_eq!(runs[0].props.bold, Some(true));
++    }
++
++    #[test]
++    fn a_remote_change_arriving_with_a_keystroke_loses_neither() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        b.edit(1, 0);
++        b.type_text("de B");
++        let from_b = b.outgoing();
++        // A types; in the same frame, before A's edit is written to Yrs, B's arrives.
++        a.edit(0, 0);
++        a.session.execute("text.insert", &json!({"text": "de A"})).unwrap();
++        a.mirror.capture(&a.session);
++        a.receive(&from_b);
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), vec!["de A".to_string(), "de B".to_string()]);
++        assert_eq!(a.texts(), b.texts());
++    }
++
++    #[test]
++    fn slides_added_at_once_both_stay() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.run("slide.new", json!({}));
++        b.run("slide.new", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.slides(), 3);
++        assert_eq!(b.slides(), 3);
++        let ids: HashSet<SlideId> = a.session.doc().unwrap().doc.slides.iter().map(|s| s.id).collect();
++        assert_eq!(ids.len(), 3, "slide numbers stay unique");
++    }
++
++    #[test]
++    fn undo_takes_back_only_the_users_own_typing() {
++        let (mut a, seed) = Peer::seeding();
++        let mut b = Peer::joining(&seed);
++        a.edit(0, 0);
++        a.type_text("mío");
++        b.edit(1, 0);
++        b.type_text("suyo");
++        exchange(&mut a, &mut b);
++        a.run("edit.undo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), b.texts());
++        assert!(!a.texts()[0].contains("mío"));
++        assert!(a.texts()[1].contains("suyo"));
++    }
++}
+diff --git a/apps/deckcraft-web/src/main.rs b/apps/deckcraft-web/src/main.rs
+index 6964162..0ae08fb 100644
+--- a/apps/deckcraft-web/src/main.rs
++++ b/apps/deckcraft-web/src/main.rs
+@@ -23,6 +23,8 @@
+ 
+ #[cfg(any(target_arch = "wasm32", test))]
+ mod api;
++#[cfg(any(target_arch = "wasm32", test))]
++mod collab;
+ #[cfg(target_arch = "wasm32")]
+ mod host;
+ #[cfg(target_arch = "wasm32")]
+diff --git a/apps/deckcraft-web/src/web.rs b/apps/deckcraft-web/src/web.rs
+index 8801860..29ba862 100644
+--- a/apps/deckcraft-web/src/web.rs
++++ b/apps/deckcraft-web/src/web.rs
+@@ -80,7 +80,9 @@ pub fn start() {
+                         crate::host::Bridge::set_author(&mut app, &author);
+                     }
+                     crate::api::install(&mut app, cc.egui_ctx.clone());
+-                    Ok(Box::new(WebShell { app, inbox, bridge: app_bridge }))
++                    // Santolv Services: in host mode, the presentation is shared with its other editors.
++                    let collab = app_bridge.as_ref().and_then(|_| crate::collab::Collab::connect(CANVAS_ID, cc.egui_ctx.clone(), app.session.active().map(|d| d.uid)));
++                    Ok(Box::new(WebShell { app, inbox, bridge: app_bridge, collab }))
+                 }),
+             )
+             .await;
+@@ -121,6 +123,8 @@ struct WebShell {
+     inbox: Inbox,
+     /// The parent page that keeps the files (`?host=parent`).
+     bridge: Option<crate::host::Bridge>,
++    /// Real-time collaboration on the host's presentation (Santolv Services).
++    collab: Option<crate::collab::Collab>,
+ }
+ 
+ impl eframe::App for WebShell {
+@@ -131,6 +135,19 @@ impl eframe::App for WebShell {
+             bridge.open_files(&mut self.app);
+         }
+         self.app.logic(ctx);
++        if let Some(collab) = &mut self.collab {
++            self.app.session.collaborating = true;
++            let requests = collab.frame(&mut self.app.session);
++            if requests.repaint {
++                ctx.request_repaint();
++            }
++            if requests.save {
++                // Autosave: the page asked for the file (it stores it in Drive).
++                if let Err(e) = self.app.run("file.save", serde_json::json!({})) {
++                    log::warn!("autosave: {e}");
++                }
++            }
++        }
+         if let Some(bridge) = &self.bridge {
+             bridge.report_dirty(&self.app);
+         }
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 26b88eb..ca508ed 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -517,6 +517,13 @@ pub struct Session {
+     next_loaded: u64,
+     /// Compositions the application settled itself (see [`Session::composition_settles`]).
+     composition_settles: u64,
++    /// Real-time collaboration (Santolv Services) is on: Undo and Redo would put back a snapshot
++    /// of the whole presentation, removing other people's work, so they are handed to the
++    /// collaboration layer instead (`collab_undo`), which takes back only this user's changes.
++    pub collaborating: bool,
++    /// An Undo (`true`) or Redo (`false`) asked for while collaborating, for the collaboration
++    /// layer to carry out.
++    pub collab_undo: Option<bool>,
+ }
+ 
+ impl Default for Session {
+@@ -551,6 +558,8 @@ impl Session {
+             loaded: vec![],
+             next_loaded: 0,
+             composition_settles: 0,
++            collaborating: false,
++            collab_undo: None,
+         }
+     }
+     /// Hand over a presentation read on another thread ([`cmd::file::read_presentation_file`]);
+@@ -641,6 +650,11 @@ impl Session {
+     /// failed outer command, and committing the resulting undo entry or journal record.
+     fn execute_unguarded(&mut self, id: &str, params: &Value) -> Result<Value> {
+         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.into()))?;
++        if self.collaborating && self.depth == 0 && matches!(id, "edit.undo" | "edit.redo") {
++            self.settle_composition();
++            self.collab_undo = Some(id == "edit.undo");
++            return Ok(serde_json::json!({"label": spec.label}));
++        }
+         // Any other edit (or a click, a key, undo) settles an input method's composition first.
+         if self.depth == 0 && (spec.journal || spec.undoable) && !matches!(id, "text.compose" | "text.commit") {
+             self.settle_composition();

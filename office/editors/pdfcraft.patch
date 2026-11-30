@@ -1199,10 +1199,33 @@ index d74ed94..74e35c7 100644
              save_prompt_button: Default::default(),
              save_prompt_seen: false,
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 689c847..acccee9 100644
+index 689c847..9679da8 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
-@@ -784,13 +784,21 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+@@ -112,7 +112,11 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+                 let controls_width = ui.fonts_mut(|f| f.layout_no_wrap("Discord".into(), theme::medium(13.0), t.text).size().x)
+                     + 3.0 * button
+                     + 54.0
+-                    + window_controls::width(&controls.right);
++                    + window_controls::width(&controls.right)
++                    + if app.active.is_some() {
++                        let share = santolv_office_collab::presence::share_width(ui);
++                        if share > 0.0 { share + 4.0 } else { 0.0 }
++                    } else { 0.0 };
+                 // Open stays in sight after the tabs: its icon, text and padding, and the gaps around it.
+                 let open_width = ui.fonts_mut(|f| f.layout_no_wrap(tl!("Open").into(), theme::medium(13.0), t.text).size().x) + 38.0 + 12.0;
+                 let mut tabs_width = (ui.available_width() - controls_width - open_width).max(0.0);
+@@ -304,6 +308,9 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+                         });
+                         ui.add_space(window_controls::SIDE_GAP - 4.0);
+                     }
++                    if app.active.is_some() {
++                        santolv_office_collab::presence::share_button(ui);
++                    }
+                     if icons::button(ui, "settings", button, false, tl!("Preferences")).clicked() {
+                         app.execute("app.preferences");
+                     }
+@@ -784,13 +791,21 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                          if icons::button(ui, "save", 32.0, false, &tip).clicked() {
                              app.run_command("file.save");
                          }

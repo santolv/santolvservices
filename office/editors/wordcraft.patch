@@ -1578,7 +1578,7 @@ index 0f1f437..c05e159 100644
 +    (caret, rects)
 +}
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 4db9a10..9a9efcc 100644
+index 4db9a10..6572557 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
 @@ -339,6 +339,8 @@ pub fn title_bar(app: &mut WordApp, ui: &mut Ui) {
@@ -1590,7 +1590,7 @@ index 4db9a10..9a9efcc 100644
                      // AutoSave switch: greyed out, with the reason as its tooltip, when AutoSave can't
                      // cover the document (#196, #176); clicking it then offers Save As where that helps.
                      let block = app.autosave_block();
-@@ -378,10 +380,16 @@ pub fn title_bar(app: &mut WordApp, ui: &mut Ui) {
+@@ -378,12 +380,19 @@ pub fn title_bar(app: &mut WordApp, ui: &mut Ui) {
                          }
                      }
                      ui.add_space(8.0);
@@ -1606,7 +1606,10 @@ index 4db9a10..9a9efcc 100644
 +                    }
                      qat_end = if rtl { ui.min_rect().min.x } else { ui.min_rect().max.x };
                      ui.with_layout(crate::rtl::far_side(ui, egui::Align::Center), |ui| {
++                        santolv_office_collab::presence::share_button(ui);
                          // The room left of the account button and its space, less the spaces between the
+                         // three controls and a gap from the Quick Access Toolbar.
+                         let room = ui.available_width() - control_h - 8.0 - 3.0 * ui.spacing().item_spacing.x - 8.0;
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
 index df78b73..1a75cfb 100644
 --- a/crates/ui-egui/src/lib.rs

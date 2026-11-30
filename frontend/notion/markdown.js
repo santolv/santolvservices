@@ -22,8 +22,10 @@
   const quote = /^([ \t]*> ?)/;
   const fence = /^ {0,3}(`{3,}|~{3,})/;
   const image = /^!\[([^\]\n]*)\]\((.*)\)$/;
-  const imagePath = /^\/api\/v1\/notes\/images\/[a-f\d-]{36}$/i;
-  const notePath = /^\/notes\/?\?id=[a-f\d-]{36}$/i;
+  const imagePath = /^\/api\/v1\/(?:notion|notes)\/images\/[a-f\d-]{36}$/i;
+  const notePath = /^\/notion\/?\?id=[a-f\d-]{36}$/i;
+  const legacyNotePath = /^\/notes\/?\?id=[a-f\d-]{36}$/i;
+  const imageUrl = url => imagePath.test(url) ? url.replace('/notes/','/notion/') : '';
   const tableRule = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
   const matchType = (line, next = '') => {
     if (head.test(line)) return 'h' + Math.min(line.match(head)[1].length, 3);
@@ -84,7 +86,10 @@
     return { marker, value: block.raw.slice(marker.length) };
   }
   function destination(value) {
-    if (notePath.test(value) || imagePath.test(value) || /^#[a-z\d_-]+$/i.test(value)) return value;
+    if (legacyNotePath.test(value)) return value.replace(/^\/notes/,'/notion');
+    const image = imageUrl(value);
+    if (image) return image;
+    if (notePath.test(value) || /^#[a-z\d_-]+$/i.test(value)) return value;
     try {
       const url = new URL(value);
       if (['https:', 'http:', 'mailto:'].includes(url.protocol) && !url.username && !url.password) return url.href;
@@ -147,5 +152,5 @@
       ? [start-left.length,end+right.length,selected,[0,selected.length]]
       : [start,end,left + selected + right,[left.length,left.length + selected.length]];
   }
-  globalThis.NotesMarkdown = {kinds, parse, serialize, field, inline, cells, imageParts, imagePath, notePath, destination, markdownLink, formatSelection};
+  globalThis.NotesMarkdown = {kinds, parse, serialize, field, inline, cells, imageParts, imageUrl, notePath, destination, markdownLink, formatSelection};
 })();

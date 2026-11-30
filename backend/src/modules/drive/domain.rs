@@ -1,6 +1,7 @@
 use crate::{
     App,
     auth::User,
+    collaboration::permissions,
     error::{Error, Result},
     files::*,
 };
@@ -49,6 +50,7 @@ pub async fn delete_space(
     u: User,
     Path(space): Path<Uuid>,
 ) -> Result<StatusCode> {
+    let _acl = permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     lock(&mut tx, space).await?;
     let row = sqlx::query(
@@ -81,6 +83,7 @@ pub async fn delete_space(
         audit(&mut tx, u.id, space, "space_deleted", space).await?;
     }
     tx.commit().await?;
+    permissions::changed();
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -177,6 +180,7 @@ pub async fn set_member(
     if !(1..=3).contains(&c.role) {
         return Err(Error::bad("invalid_role"));
     }
+    let _acl = permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     lock(&mut tx, space).await?;
     let owner: Option<Uuid> =
@@ -191,9 +195,13 @@ pub async fn set_member(
     if Some(id) == owner {
         return Err(Error::conflict("owner_membership_protected"));
     }
+    if id == u.id {
+        return Err(Error::conflict("own_membership_protected"));
+    }
     sqlx::query("INSERT INTO members VALUES($1,$2,$3) ON CONFLICT(space_id,user_id) DO UPDATE SET role=excluded.role").bind(space).bind(id).bind(c.role).execute(&mut *tx).await?;
     audit(&mut tx, u.id, space, "membership_set", id).await?;
     tx.commit().await?;
+    permissions::changed();
     Ok(StatusCode::NO_CONTENT)
 }
 pub async fn remove_member(
@@ -201,6 +209,7 @@ pub async fn remove_member(
     u: User,
     Path((space, id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode> {
+    let _acl = permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     lock(&mut tx, space).await?;
     let owner: Option<Uuid> =
@@ -214,6 +223,9 @@ pub async fn remove_member(
     if Some(id) == owner {
         return Err(Error::conflict("owner_membership_protected"));
     }
+    if id == u.id {
+        return Err(Error::conflict("own_membership_protected"));
+    }
     sqlx::query("DELETE FROM members WHERE space_id=$1 AND user_id=$2")
         .bind(space)
         .bind(id)
@@ -222,9 +234,11 @@ pub async fn remove_member(
     sqlx::query("DELETE FROM grants g USING nodes n WHERE g.node_id=n.id AND n.space_id=$1 AND g.user_id=$2").bind(space).bind(id).execute(&mut *tx).await?;
     audit(&mut tx, u.id, space, "membership_removed", id).await?;
     tx.commit().await?;
+    permissions::changed();
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     username: Option<String>,
     user_id: Option<Uuid>,
@@ -240,6 +254,7 @@ async fn change_grant(s: App, u: User, id: Uuid, c: Grant, revoke: bool) -> Resu
     {
         return Err(Error::bad("invalid_grant"));
     }
+    let _acl = permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     let n = node(&mut tx, id).await?;
     lock(&mut tx, n.space_id).await?;
@@ -249,6 +264,27 @@ async fn change_grant(s: App, u: User, id: Uuid, c: Grant, revoke: bool) -> Resu
     } else {
         None
     };
+    let owner = share_owner(&mut tx, &n).await?.0;
+    if user_id == Some(owner) {
+        return Err(Error::conflict("owner_grant_protected"));
+    }
+    if user_id == Some(u.id) {
+        return Err(Error::conflict("own_grant_protected"));
+    }
+    if n.kind == "file" && owner != u.id {
+        let existing: Option<i16> = sqlx::query_scalar(
+            "SELECT role FROM grants WHERE node_id=$1 AND user_id IS NOT DISTINCT FROM $2
+             AND subject_space_id IS NOT DISTINCT FROM $3",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(c.subject_space_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if existing == Some(3) || (!revoke && c.role == Some(3)) || c.subject_space_id.is_some() {
+            return Err(Error(StatusCode::FORBIDDEN, "grant_outside_scope"));
+        }
+    }
     // Sharing to a space requires membership, so callers cannot enumerate arbitrary organizations.
     if let Some(subject) = c.subject_space_id
         && member_role(&mut tx, subject, u.id).await? < 1
@@ -269,6 +305,7 @@ async fn change_grant(s: App, u: User, id: Uuid, c: Grant, revoke: bool) -> Resu
     }
     audit(&mut tx, u.id, n.space_id, "grant_changed", id).await?;
     tx.commit().await?;
+    permissions::changed();
     Ok(StatusCode::NO_CONTENT)
 }
 pub async fn set_grant(
@@ -287,6 +324,31 @@ pub async fn revoke_grant(
 ) -> Result<StatusCode> {
     change_grant(s, u, id, c, true).await
 }
+async fn share_owner(tx: &mut Transaction<'_, Postgres>, n: &Node) -> Result<(Uuid, String)> {
+    Ok(sqlx::query_as(
+        "SELECT u.id,u.username FROM nodes n JOIN spaces s ON s.id=n.space_id
+         JOIN users u ON u.id=COALESCE(n.file_owner_id,s.owner_id) WHERE n.id=$1",
+    )
+    .bind(n.id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+pub async fn share_access(
+    State(s): State<App>,
+    u: User,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>> {
+    let _acl = permissions::ACL.read().await;
+    let mut tx = s.db.begin().await?;
+    let n = node(&mut tx, id).await?;
+    if n.kind != "file" {
+        return Err(Error::denied());
+    }
+    let role = access_role(&mut tx, &n, u.id, 1, false).await?;
+    Ok(Json(json!({"role": role})))
+}
+
 pub async fn grants(
     State(s): State<App>,
     u: User,
@@ -294,14 +356,24 @@ pub async fn grants(
     Query(q): Query<VersionQuery>,
 ) -> Result<Json<Value>> {
     let mut tx = s.db.begin().await?;
-    access(&mut tx, id, u.id, 3, false).await?;
-    let v: Vec<Value> =
-        sqlx::query_scalar("SELECT to_jsonb(g)||jsonb_build_object('username',u.username,'space_name',s.name) FROM grants g LEFT JOIN users u ON u.id=g.user_id LEFT JOIN spaces s ON s.id=g.subject_space_id WHERE g.node_id=$1 AND ($2::uuid IS NULL OR g.id>$2) ORDER BY g.id LIMIT 101")
-            .bind(id)
-            .bind(q.after)
-            .fetch_all(&mut *tx)
-            .await?;
-    Ok(page(v, "id"))
+    let n = access(&mut tx, id, u.id, 3, false).await?;
+    let (owner, username) = share_owner(&mut tx, &n).await?;
+    let can_grant_manager = n.kind != "file" || owner == u.id;
+    let v: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(g)||jsonb_build_object('username',u.username,'space_name',s.name,
+             'manageable', CASE WHEN g.user_id IS NOT NULL
+                 THEN g.user_id<>$3 AND g.user_id<>$4 AND ($5 OR g.role<>3)
+                 ELSE $5 AND EXISTS(SELECT 1 FROM members m WHERE m.space_id=g.subject_space_id AND m.user_id=$3)
+             END)
+         FROM grants g LEFT JOIN users u ON u.id=g.user_id LEFT JOIN spaces s ON s.id=g.subject_space_id
+         WHERE g.node_id=$1 AND ($2::uuid IS NULL OR g.id>$2) ORDER BY g.id LIMIT 101",
+    )
+    .bind(id).bind(q.after).bind(u.id).bind(owner).bind(can_grant_manager)
+    .fetch_all(&mut *tx).await?;
+    let mut result = page(v, "id");
+    result.0["owner"] = json!({"user_id": owner, "username": username});
+    result.0["can_grant_manager"] = json!(can_grant_manager);
+    Ok(result)
 }
 #[derive(Deserialize)]
 pub struct VersionQuery {

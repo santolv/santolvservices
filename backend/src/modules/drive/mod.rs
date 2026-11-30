@@ -19,6 +19,7 @@ pub const SERVICE: Service = Service {
 fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/shared", get(domain::shared))
+        .route("/api/v1/nodes/{id}/share-access", get(domain::share_access))
         .route("/api/v1/recent", get(domain::recent))
         .route(
             "/api/v1/spaces",

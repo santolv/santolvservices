@@ -42,12 +42,12 @@
   /// reports '' | 'connecting' | 'saving' | 'saved' | 'offline' | 'readonly' | 'error' (saving
   /// failed), and also 'revoked', 'stopped' and 'unavailable' when collaboration ends; `onSave`
   /// is called when this client should write the Drive file; `onPeers(list)` gets the others.
-  function connect({app, canvas, node, status, onSave, onPeers = () => {}}) {
+  function connect({app, canvas, node, status, onSave, onRole = () => {}, onPeers = () => {}}) {
     const queue = [];                  // [{id: hex, op: Uint8Array, bytes, seed}]
     let ws = null, synced = false, role = 0, connection = '', stateVector = EMPTY_STATE_VECTOR;
     let seed = null, awaiting = null, retry = 1000, pingTimer = null, saveTimer = null, closed = false;
     let everConnected = false, failed = false, writing = false, fileFailed = false, last = null;
-    let presence = '{}', presenceTimer = null, presenceSent = 0;
+    let presence = '{}', presenceTimer = null, presenceSent = 0, needsSave = false;
     const members = new Map();         // connection id → {user, name, color, state}
 
     const tell = (kind, detail) => canvas.dispatchEvent(new CustomEvent(app + ':collab-' + kind, {detail}));
@@ -57,6 +57,7 @@
       else if (!navigator.onLine) state = 'offline';
       else if (!ws || ws.readyState !== WebSocket.OPEN || !synced) state = everConnected || !ws ? 'offline' : 'connecting';
       else if (role === 1) state = 'readonly';
+      else if (awaiting === 'replace') state = 'saving';
       else if (failed || fileFailed) state = 'error';
       else state = queue.length || writing ? 'saving' : 'saved';
       if (state === last) return;
@@ -70,18 +71,42 @@
       onPeers(list);
     };
     const send = bytes => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(bytes); };
-    const sendOp = item => send(item.seed ? frame(0x06, item.op, item.bytes) : frame(0x02, item.op, item.bytes));
+    const sendOp = item => { if (role >= 2) send(item.seed ? frame(0x06, item.op, item.bytes) : frame(0x02, item.op, item.bytes)); };
     const sendPresence = () => {
       if (!synced) return;
       presenceSent = Date.now();
       send(frame(0x03, new TextEncoder().encode(presence)));
     };
     // The lowest connection id among the editors present writes the file.
-    const leader = () => role >= 2 && [...members.keys(), connection].sort()[0] === connection;
-    const changed = () => {
+    const leader = () => role >= 2 && [connection, ...[...members].filter(([, member]) => member.editable).map(([id]) => id)].sort()[0] === connection;
+    const scheduleSave = () => {
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => { if (leader() && !queue.length) onSave(); }, AUTOSAVE_MS);
+      if (needsSave && synced && leader() && !queue.length && !closed && !writing && awaiting !== 'replace') {
+        saveTimer = setTimeout(() => {
+          if (!queue.length && leader() && ws?.readyState === WebSocket.OPEN) onSave();
+        }, AUTOSAVE_MS);
+      }
     };
+    const changed = () => { needsSave = true; scheduleSave(); };
+    function restore() {
+      if (awaiting === 'replace') return;
+      awaiting = 'replace';
+      send(frame(0x05, EMPTY_STATE_VECTOR));
+    }
+    function setRole(next) {
+      if (role === next) return;
+      const previous = role;
+      role = next;
+      onRole(role);
+      if (role === 1) {
+        if (queue.length) restore();
+        queue.length = 0;
+      } else if (previous === 1) {
+        restore();
+      }
+      scheduleSave();
+      report();
+    }
 
     function open() {
       if (closed) return;
@@ -110,20 +135,21 @@
 
     function welcome(diff) {
       if (!synced) {
-        if (diff.length <= 2) {
+        if (diff.length <= 2 && role >= 2) {
           // Nobody has opened this document collaboratively yet: this editor's file is the seed.
           queue.unshift({id: '', op: uuidBytes(), bytes: seed, seed: true});
           queue[0].id = hex(queue[0].op);
-        } else {
+        } else if (diff.length > 2) {
           // The shared document wins over this copy of the file; edits made before it arrived
           // belong to the file's copy and are dropped.
           queue.length = 0;
           tell('replace', {bytes: diff});
         }
         synced = true;
-      } else if (diff.length > 2) {
+      } else if (diff.length > 2 && awaiting !== 'replace') {
         tell('remote', {bytes: diff});
       }
+      if (awaiting === 'replace') send(frame(0x05, EMPTY_STATE_VECTOR));
       everConnected = true;
       // Presence, so the others know this editor is here and where (autosave is shared by it).
       sendPresence();
@@ -135,8 +161,8 @@
       const body = data.subarray(1);
       switch (data[0]) {
         case 0x81:
-          role = body[0];
           connection = hex(body.subarray(1, 17));
+          setRole(body[0]);
           welcome(body.subarray(17));
           break;
         case 0x82: {
@@ -159,10 +185,11 @@
             const who = JSON.parse(new TextDecoder().decode(body));
             const id = String(who.connection || '').replace(/-/g, '');
             if (!id) break;
-            if (who.left) members.delete(id);
+            if (who.left) { members.delete(id); scheduleSave(); }
             else {
-              const known = members.has(id);
-              members.set(id, {user: String(who.user || ''), name: String(who.name || ''), color: String(who.color || ''), state: who.state ?? null});
+              const known = members.get(id);
+              members.set(id, {user: String(who.user || ''), name: String(who.name || ''), color: String(who.color || ''), state: who.state ?? null, editable: who.editable === true});
+              if (!known || known.editable !== who.editable) scheduleSave();
               // Answer a newcomer once, so it learns this editor is here too, and where.
               if (!known) sendPresence();
             }
@@ -174,18 +201,18 @@
           const code = new TextDecoder().decode(body);
           if (code === 'already_seeded') {
             // Someone else seeded it first: take the shared document instead.
-            queue.splice(queue.findIndex(item => item.seed), 1);
-            awaiting = 'replace';
-            send(frame(0x05, EMPTY_STATE_VECTOR));
+            const index = queue.findIndex(item => item.seed);
+            if (index >= 0) queue.splice(index, 1);
+            restore();
           } else if (code === 'read_only') {
-            role = 1;
-            queue.length = 0;
-            report();
+            setRole(1);
           } else if (code === 'rate_limited' || code === 'busy') {
             // Sent again after a pause; the server applies each operation once.
             setTimeout(() => { for (const item of queue) sendOp(item); }, 1000);
           } else if (['access_revoked', 'session_ended'].includes(code)) {
             closed = true;
+            clearTimeout(saveTimer);
+            onRole(0);
             members.clear();
             peers();
             report();
@@ -199,9 +226,22 @@
           break;
         }
         case 0x87:
-          if (awaiting === 'replace') { awaiting = null; queue.length = 0; tell('replace', {bytes: body}); }
-          else if (body.length > 2) tell('remote', {bytes: body});
-          changed();
+          if (awaiting === 'replace') {
+            awaiting = null;
+            queue.length = 0;
+            tell('replace', {bytes: body.length > 2 ? body : seed});
+            if (body.length <= 2 && role >= 2) {
+              const op = uuidBytes();
+              const item = {id: hex(op), op, bytes: seed, seed: true};
+              queue.push(item);
+              sendOp(item);
+            }
+          } else if (body.length > 2) tell('remote', {bytes: body});
+          scheduleSave();
+          report();
+          break;
+        case 0x88:
+          setRole(body[0]);
           break;
       }
     }
@@ -212,6 +252,8 @@
       open();
     }, {once: true});
     canvas.addEventListener(app + ':collab-local', event => {
+      if (closed) return;
+      if (role === 1 || awaiting === 'replace') { restore(); return; }
       stateVector = new Uint8Array(event.detail.sv);
       const op = uuidBytes();
       const item = {id: hex(op), op, bytes: new Uint8Array(event.detail.bytes), seed: false};
@@ -241,8 +283,15 @@
     return {
       /// Edits not yet stored by the server (closing now would lose them).
       pending: () => queue.length > 0,
+      readyToSave: () => synced && role >= 2 && !closed && awaiting !== 'replace' && !queue.length,
       /// The Drive file is being written ('saving'), was written ('saved') or failed ('error').
-      file: state => { writing = state === 'saving'; if (state !== 'saving') fileFailed = state === 'error'; report(); },
+      file: state => {
+        writing = state === 'saving';
+        if (writing) needsSave = false;
+        else fileFailed = state === 'error';
+        scheduleSave();
+        report();
+      },
     };
   }
 

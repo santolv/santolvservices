@@ -283,6 +283,7 @@ pub async fn finish(s: &App, id: Uuid, user: Uuid) -> Result<Value> {
         .clone()
         .try_acquire_owned()
         .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "transfer_capacity"))?;
+    let acl = crate::collaboration::permissions::ACL.read().await;
     let mut tx = s.db.begin().await?;
     let v = upload(&mut tx, id, user).await?;
     if v.state == "ready" {
@@ -384,6 +385,7 @@ pub async fn finish(s: &App, id: Uuid, user: Uuid) -> Result<Value> {
     files::touch_recent(&mut tx, user, node).await?;
     crate::workspace::schedule(&mut tx, node, v.space_id).await?;
     tx.commit().await?;
+    drop(acl);
     Ok(crate::workspace::publish(s, node, json!({"id":node,"upload_id":id})).await)
 }
 pub async fn cancel(State(s): State<App>, u: User, Path(id): Path<Uuid>) -> Result<StatusCode> {

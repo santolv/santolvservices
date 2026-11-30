@@ -9,17 +9,45 @@ use uuid::Uuid;
 /// The caller's role on a Drive file, or `None` when they may not open it at all (missing, a
 /// folder, in the trash, being purged, or no permission). Uses Drive's own access check.
 pub async fn role(app: &App, node: Uuid, user: Uuid) -> Result<Option<Role>> {
-    for (required, role) in [(3, Role::Admin), (2, Role::Editor), (1, Role::Reader)] {
-        let mut tx = app.db.begin().await?;
-        match files::access(&mut tx, node, user, required, false).await {
-            Ok(found) if found.kind == "file" => return Ok(Some(role)),
-            Ok(_) => return Ok(None),
-            Err(error) if error.0 == axum::http::StatusCode::NOT_FOUND => continue,
-            Err(error) if error.0 == axum::http::StatusCode::CONFLICT => return Ok(None),
-            Err(error) => return Err(error),
+    let mut tx = app.db.begin().await?;
+    let result: Result<Option<Role>> = async {
+        let found = files::node(&mut tx, node).await?;
+        if found.kind != "file" {
+            return Ok(None);
         }
+        let role = files::access_role(&mut tx, &found, user, 1, false).await?;
+        Ok(Some(match role {
+            3 => Role::Admin,
+            2 => Role::Editor,
+            _ => Role::Reader,
+        }))
     }
-    Ok(None)
+    .await;
+    match result {
+        Err(error)
+            if matches!(
+                error.0,
+                axum::http::StatusCode::NOT_FOUND | axum::http::StatusCode::CONFLICT
+            ) =>
+        {
+            Ok(None)
+        }
+        result => result,
+    }
+}
+
+// Drive ACL mutations commit before a collaboration operation is authorized or after
+// its accepted update is durably stored.
+pub static ACL: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+static CHANGES: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+pub fn changes() -> tokio::sync::watch::Receiver<u64> {
+    CHANGES.subscribe()
+}
+
+pub fn changed() {
+    CHANGES.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
 /// Whether the session that opened the connection is still valid: not logged out, not expired,

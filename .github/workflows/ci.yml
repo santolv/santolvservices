@@ -43,6 +43,7 @@ jobs:
       - run: node tests/shell-client.cjs
       - run: node tests/records-client.cjs
       - run: node tests/calendar-client.cjs
+      - run: node tests/office-collab-client.cjs
       - run: cargo install cargo-audit --version 0.23.0 --locked
       # RUSTSEC-2026-0215: smallstr sin mantenimiento (no es una vulnerabilidad), dependencia
       # obligatoria de yrs sin versión corregida. Excepción aceptada por el propietario el 28/11/2026;

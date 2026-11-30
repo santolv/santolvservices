@@ -112,8 +112,23 @@ pub async fn access(
     allow_trash: bool,
 ) -> Result<Node> {
     let n = node(tx, id).await?;
-    let r=sqlx::query("WITH RECURSIVE ancestors AS (SELECT id,parent_id,trashed_at FROM nodes WHERE id=$1 UNION ALL SELECT n.id,n.parent_id,n.trashed_at FROM nodes n JOIN ancestors a ON n.id=a.parent_id) SELECT EXISTS(SELECT 1 FROM users WHERE id=$3 AND NOT disabled AND NOT must_change_password AND account_type='user') AND EXISTS(SELECT 1 FROM spaces WHERE id=$2 AND deleted_at IS NULL) AS active, EXISTS(SELECT 1 FROM ancestors WHERE trashed_at IS NOT NULL) AS trash, EXISTS(SELECT 1 FROM ancestors a JOIN purge_jobs p ON p.node_id=a.id) AS deleting, GREATEST(COALESCE((SELECT role FROM members WHERE space_id=$2 AND user_id=$3),0),COALESCE((SELECT max(g.role) FROM grants g JOIN ancestors a ON a.id=g.node_id WHERE g.user_id=$3 OR EXISTS(SELECT 1 FROM members m WHERE m.space_id=g.subject_space_id AND m.user_id=$3)),0))::smallint AS role")
-        .bind(id).bind(n.space_id).bind(u).fetch_one(&mut **tx).await?;
+    access_role(tx, &n, u, required, allow_trash).await?;
+    Ok(n)
+}
+
+pub async fn access_role(
+    tx: &mut Transaction<'_, Postgres>,
+    n: &Node,
+    u: Uuid,
+    required: i16,
+    allow_trash: bool,
+) -> Result<i16> {
+    let r=sqlx::query("WITH RECURSIVE ancestors AS (SELECT id,parent_id,trashed_at FROM nodes WHERE id=$1 UNION ALL SELECT n.id,n.parent_id,n.trashed_at FROM nodes n JOIN ancestors a ON n.id=a.parent_id) SELECT EXISTS(SELECT 1 FROM users WHERE id=$3 AND NOT disabled AND NOT must_change_password AND account_type='user') AND EXISTS(SELECT 1 FROM spaces WHERE id=$2 AND deleted_at IS NULL) AS active, EXISTS(SELECT 1 FROM ancestors WHERE trashed_at IS NOT NULL) AS trash, EXISTS(SELECT 1 FROM ancestors a JOIN purge_jobs p ON p.node_id=a.id) AS deleting, GREATEST(COALESCE((SELECT role FROM members WHERE space_id=$2 AND user_id=$3),0),COALESCE((SELECT max(g.role) FROM grants g JOIN ancestors a ON a.id=g.node_id WHERE g.user_id=$3 OR EXISTS(SELECT 1 FROM members m WHERE m.space_id=g.subject_space_id AND m.user_id=$3)),0), CASE WHEN EXISTS(
+        SELECT 1 FROM public.nodes f JOIN public.spaces s ON s.id=f.space_id
+        WHERE f.id=$1 AND f.space_id=$2 AND f.kind='file'
+        AND COALESCE(f.file_owner_id,s.owner_id)=$3
+    ) THEN 3 ELSE 0 END)::smallint AS role")
+        .bind(n.id).bind(n.space_id).bind(u).fetch_one(&mut **tx).await?;
     if !r.get::<bool, _>("active")
         || r.get::<i16, _>("role") < required
         || (!allow_trash && r.get::<bool, _>("trash"))
@@ -123,7 +138,7 @@ pub async fn access(
     if r.get::<bool, _>("deleting") {
         return Err(Error::conflict("purge_in_progress"));
     }
-    Ok(n)
+    Ok(r.get("role"))
 }
 pub async fn folder(
     tx: &mut Transaction<'_, Postgres>,
@@ -485,6 +500,7 @@ pub async fn edit_node(
         revision(&h)?,
         serde_json::to_string(&c).unwrap()
     );
+    let acl = crate::collaboration::permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     let (key, old) = replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
@@ -502,6 +518,17 @@ pub async fn edit_node(
     };
     if target != n.parent_id {
         folder(&mut tx, n.space_id, target, u.id, 2).await?;
+        if n.kind == "file" && access_role(&mut tx, &n, u.id, 2, false).await? < 3 {
+            let destination_role = if let Some(parent) = target {
+                let folder = node(&mut tx, parent).await?;
+                access_role(&mut tx, &folder, u.id, 2, false).await?
+            } else {
+                member_role(&mut tx, n.space_id, u.id).await?
+            };
+            if destination_role == 3 {
+                return Err(Error(StatusCode::FORBIDDEN, "move_elevates_access"));
+            }
+        }
         let cycle:bool=sqlx::query_scalar("WITH RECURSIVE a AS (SELECT id,parent_id FROM nodes WHERE id=$1 UNION ALL SELECT n.id,n.parent_id FROM nodes n JOIN a ON n.id=a.parent_id) SELECT EXISTS(SELECT 1 FROM a WHERE id=$2)").bind(target).bind(id).fetch_one(&mut *tx).await?;
         if cycle {
             return Err(Error::conflict("folder_cycle"));
@@ -536,6 +563,8 @@ pub async fn edit_node(
     crate::workspace::schedule(&mut tx, id, n.space_id).await?;
     remember(&mut tx, u.id, &key, &fp, &v).await?;
     tx.commit().await?;
+    crate::collaboration::permissions::changed();
+    drop(acl);
     Ok(Json(crate::workspace::publish(&s, id, v).await))
 }
 async fn trash_action(
@@ -546,6 +575,7 @@ async fn trash_action(
     restore: bool,
 ) -> Result<Json<Value>> {
     let fp = format!("trash:{id}:{restore}:{}", revision(&h)?);
+    let acl = crate::collaboration::permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     let (key, old) = replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
@@ -573,6 +603,8 @@ async fn trash_action(
     remember(&mut tx, u.id, &key, &fp, &v).await?;
     crate::workspace::schedule(&mut tx, id, n.space_id).await?;
     tx.commit().await?;
+    crate::collaboration::permissions::changed();
+    drop(acl);
     Ok(Json(crate::workspace::publish(&s, id, v).await))
 }
 pub async fn trash(
@@ -597,6 +629,7 @@ pub async fn purge(
     Path(id): Path<Uuid>,
     h: HeaderMap,
 ) -> Result<StatusCode> {
+    let acl = crate::collaboration::permissions::ACL.write().await;
     let mut tx = s.db.begin().await?;
     let n = node(&mut tx, id).await?;
     lock(&mut tx, n.space_id).await?;
@@ -613,6 +646,8 @@ pub async fn purge(
         .await?;
     audit(&mut tx, u.id, n.space_id, "purge_requested", id).await?;
     tx.commit().await?;
+    crate::collaboration::permissions::changed();
+    drop(acl);
     Ok(StatusCode::ACCEPTED)
 }
 #[cfg(test)]

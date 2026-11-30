@@ -145,7 +145,7 @@ impl Page {
         let status: Rc<Cell<SaveState>> = Rc::default();
         let wake = Rc::new(wake);
         let mut listeners = Vec::new();
-        for kind in ["remote", "replace", "save", "peers", "status"] {
+        for kind in ["remote", "replace", "save", "peers", "status", "share"] {
             let inbox = inbox.clone();
             let wake = wake.clone();
             let peers = peers.clone();
@@ -161,6 +161,10 @@ impl Page {
                     if kind == "peers" {
                         let parsed = presence::parse_peers(&text("json"), &peers.borrow(), now_ms() as f64);
                         *peers.borrow_mut() = parsed;
+                        wake();
+                        return;
+                    }
+                    if kind == "share" {
                         wake();
                         return;
                     }

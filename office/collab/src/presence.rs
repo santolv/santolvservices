@@ -283,3 +283,66 @@ mod tests {
         assert_eq!(SaveState::parse("connecting"), SaveState::Hidden);
     }
 }
+
+
+/// Space the shared toolbar button uses alongside the editor's own controls.
+pub fn share_width(ui: &Ui) -> f32 {
+    if !share_available() {
+        0.0
+    } else if ui.ctx().content_rect().width() < 720.0 {
+        30.0
+    } else {
+        96.0
+    }
+}
+
+fn share_available() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.document_element())
+            .is_some_and(|root| root.has_attribute("data-office-share"))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    false
+}
+
+/// The same native toolbar control in each Craft. The browser host owns the dialog.
+pub fn share_button(ui: &mut Ui) {
+    let width = share_width(ui);
+    if width == 0.0 {
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Compartir"));
+    let dark = ui.ctx().theme() == egui::Theme::Dark;
+    let color = match (dark, response.hovered()) {
+        (true, true) => Color32::from_rgb(39, 114, 226),
+        (true, false) => Color32::from_rgb(28, 99, 212),
+        (false, true) => Color32::from_rgb(0, 100, 214),
+        (false, false) => Color32::from_rgb(0, 88, 194),
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 7.0, color);
+    if response.has_focus() {
+        painter.rect_stroke(rect, 7.0, egui::Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
+    }
+    let center = egui::pos2(rect.left() + 15.0, rect.center().y);
+    let at = |x, y| center + egui::vec2(x, y);
+    let stroke = egui::Stroke::new(1.35, Color32::WHITE);
+    painter.circle_stroke(at(-2.0, -3.0), 2.4, stroke);
+    painter.add(egui::Shape::line(vec![at(-6.0, 5.0), at(-5.4, 2.7), at(-3.7, 1.4),
+        at(-0.3, 1.4), at(1.4, 2.7), at(2.0, 5.0)], stroke));
+    painter.line_segment([at(2.5, -1.5), at(8.5, -1.5)], stroke);
+    painter.line_segment([at(5.5, -4.5), at(5.5, 1.5)], stroke);
+    if width > 30.0 {
+        painter.text(at(13.0, 0.0), Align2::LEFT_CENTER, "Compartir", FontId::proportional(12.0), Color32::WHITE);
+    }
+    if response.on_hover_text("Compartir").clicked() {
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(window), Ok(event)) = (web_sys::window(), web_sys::CustomEvent::new("santolv:office-share")) {
+            let _ = window.dispatch_event(&event);
+        }
+    }
+}

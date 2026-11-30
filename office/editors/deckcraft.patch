@@ -1853,10 +1853,16 @@ index 3654fa1..ef7855e 100644
      pub canvas_region: Option<egui::Rect>,
      pub palette: Option<(String, usize)>,
 diff --git a/crates/ui-egui/src/ribbon/title_bar.rs b/crates/ui-egui/src/ribbon/title_bar.rs
-index 6c7e825..edd44a9 100644
+index 6c7e825..c031601 100644
 --- a/crates/ui-egui/src/ribbon/title_bar.rs
 +++ b/crates/ui-egui/src/ribbon/title_bar.rs
-@@ -54,6 +54,11 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
+@@ -1,4 +1,4 @@
+-use super::{Align2, Icon, Rect, Sense, SlideApp, Tokens, Ui, icon_toggle, json, pos2, theme, vec2};
++use super::{Icon, Rect, Sense, SlideApp, Tokens, Ui, icon_toggle, json, pos2, theme, vec2};
+
+ pub const TITLE_H: f32 = 38.0;
+
+@@ -54,9 +54,13 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
          let has_doc = app.session.active().is_some();
          let dirty = app.session.active().is_some_and(|d| d.is_dirty());
          crate::qat::show(app, &mut child);
@@ -1867,4 +1873,30 @@ index 6c7e825..edd44a9 100644
 +        }
          let title =
              app.session.active().map(|d| format!("{}{}", d.title(), if dirty { " — Edited" } else { "" })).unwrap_or_else(|| "DeckCraft".into());
-         ui.painter().text(rect.center(), Align2::CENTER_CENTER, title, theme::font(13.0), t.text);
+-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, title, theme::font(13.0), t.text);
+         // Right side.
+         let mut right = ui.new_child(
+             egui::UiBuilder::new()
+@@ -64,6 +68,7 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
+                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
+         );
+         right.spacing_mut().item_spacing.x = 6.0;
++        santolv_office_collab::presence::share_button(&mut right);
+         if icon_toggle(&mut right, Icon::Search, "Search commands (⇧⌘P)", true, false).clicked() {
+             app.palette = Some((String::new(), 0));
+         }
+@@ -91,5 +96,14 @@ pub fn title_bar(app: &mut SlideApp, ui: &mut Ui) {
+         {
+             let _ = app.run("view.dark", json!({}));
+         }
++        // Keep the title inside the space between the two toolbar groups.
++        let half = (rect.center().x - child.min_rect().right())
++            .min(right.min_rect().left() - rect.center().x) - 8.0;
++        if half > 0.0 {
++            let mut job = egui::text::LayoutJob::simple_singleline(title, theme::font(13.0), t.text);
++            job.wrap = egui::text::TextWrapping::truncate_at_width(2.0 * half);
++            let title = ui.painter().layout_job(job);
++            ui.painter().galley(rect.center() - title.size() / 2.0, title, t.text);
++        }
+     });
+ }

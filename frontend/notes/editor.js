@@ -708,10 +708,7 @@ function normalize(value) {
       return;
     }
     const [left,right] = {bold:['**','**'],italic:['*','*'],underline:['<u>','</u>'],strike:['~~','~~']}[action];
-    const selected = input.value.slice(start,end);
-    if (input.value.slice(Math.max(0,start-left.length),start) === left && input.value.slice(end,end+right.length) === right) {
-      replaceSelection(block,start-left.length,end+right.length,selected,[0,selected.length]);
-    } else replaceSelection(block,start,end,left + selected + right,[left.length,left.length + selected.length]);
+    replaceSelection(block,...M.formatSelection(input.value,start,end,left,right));
   }
   function replaceSelection(block,start,end,replacement,selection = null) {
     const index = note.blocks.indexOf(block);
@@ -896,7 +893,11 @@ function normalize(value) {
         images.get(url).blocks.push({block,alt});
         block.raw = M.markdownLink(alt,'',true);
       });
-      const size = text => { if ([...text].length > 50_000) throw new Error('El contenido admite hasta 50 000 caracteres, además de los adjuntos.'); };
+      const size = text => {
+        if (text.length > 100_000 || text.length > 50_000 && [...text].length > 50_000) {
+          throw new Error('El contenido admite hasta 50 000 caracteres, además de los adjuntos.');
+        }
+      };
       const title = cleanTitle(file.name.replace(/\.(md|markdown)$/i,'').slice(0,200));
       size(output());
       if (images.size) {

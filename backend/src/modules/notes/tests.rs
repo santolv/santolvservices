@@ -851,3 +851,164 @@ async fn task_archive_is_persistent_private_and_independent_of_completion(db: Pg
         "done"
     );
 }
+
+#[sqlx::test]
+async fn markdown_hierarchy_revisions_and_images_are_private(db: PgPool) {
+    use image::ImageEncoder;
+
+    let root = tempfile::tempdir().unwrap();
+    let api = router(app_state(db.clone(), &root));
+    let (_, owner) = user(&db, "markdown-owner").await;
+    let (_, visitor) = user(&db, "markdown-visitor").await;
+    let owner_auth = Some(owner.as_str());
+    let visitor_auth = Some(visitor.as_str());
+    manager::set_enabled(&db, "notes", true).await.unwrap();
+
+    let parent = call(
+        &api,
+        "POST",
+        NOTES,
+        owner_auth,
+        json!({"title":"Padre","content":"## Título\n\n- [x] Lista"}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = parent["id"].as_str().unwrap();
+    let path = format!("{NOTES}/{id}");
+    let child_body = json!({"title":"Hija","content":"**Texto**","parent_id":id});
+    call(
+        &api,
+        "POST",
+        NOTES,
+        visitor_auth,
+        child_body.clone(),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let child = call(
+        &api,
+        "POST",
+        NOTES,
+        owner_auth,
+        child_body,
+        StatusCode::CREATED,
+    )
+    .await;
+    let child_path = format!("{NOTES}/{}", child["id"].as_str().unwrap());
+    assert_eq!(child["parent_id"], id);
+    let cycle = call(
+        &api,
+        "PUT",
+        &format!("{path}/parent"),
+        owner_auth,
+        json!({"parent_id":child["id"]}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(cycle["error"]["code"], "note_cycle");
+    call(
+        &api,
+        "PUT",
+        &format!("{child_path}/parent"),
+        visitor_auth,
+        json!({"parent_id":null}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    let edit = json!({"title":"Padre","content":"**Cambio**","archived":false,"revision":parent["updated_at"]});
+    call(&api, "PUT", &path, owner_auth, edit.clone(), StatusCode::OK).await;
+    let conflict = call(&api, "PUT", &path, owner_auth, edit, StatusCode::CONFLICT).await;
+    assert_eq!(conflict["error"]["code"], "note_conflict");
+    let summary = call(
+        &api,
+        "GET",
+        &format!("{NOTES}?summary=true&q=Cambio"),
+        owner_auth,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(summary["items"][0]["id"], id);
+    assert_eq!(summary["items"][0]["content"], "");
+
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&[20, 80, 120, 255], 1, 1, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    let upload_path = format!("{path}/images");
+    let attach = |token: &str, data: Vec<u8>| {
+        Request::builder()
+            .method("POST")
+            .uri(&upload_path)
+            .header("host", "localhost:8443")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(data))
+            .unwrap()
+    };
+    assert_eq!(
+        api.clone()
+            .oneshot(attach(&visitor, png.clone()))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.clone()
+            .oneshot(attach(&owner, b"<svg/>".to_vec()))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let uploaded = api
+        .clone()
+        .oneshot(attach(&owner, png.clone()))
+        .await
+        .unwrap();
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+    let attachment: Value =
+        serde_json::from_slice(&to_bytes(uploaded.into_body(), 4096).await.unwrap()).unwrap();
+    let image_path = attachment["url"].as_str().unwrap();
+    let image = |token: &str| {
+        Request::builder()
+            .uri(image_path)
+            .header("host", "localhost:8443")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        api.clone().oneshot(image(&visitor)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let downloaded = api.clone().oneshot(image(&owner)).await.unwrap();
+    assert_eq!(downloaded.headers()["content-type"], "image/png");
+    assert_eq!(to_bytes(downloaded.into_body(), 4096).await.unwrap(), png);
+
+    call(
+        &api,
+        "DELETE",
+        &path,
+        owner_auth,
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        api.clone().oneshot(image(&owner)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let orphan = call(
+        &api,
+        "GET",
+        &child_path,
+        owner_auth,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(orphan["parent_id"].is_null());
+    assert_eq!(orphan["content"], "**Texto**");
+}

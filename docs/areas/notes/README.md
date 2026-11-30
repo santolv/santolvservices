@@ -1,29 +1,28 @@
 # Área Notas
 
-Servicio independiente: backend/src/modules/notes/, frontend/notes/ y esquema PostgreSQL notes.
-Core controla sesiones, permisos y activación. Identificador: notes; página /notes/;
-API /api/v1/notes y /api/v1/notes/{id}. Los alias históricos
-/api/v1/notes-tasks/notes conservan el mismo control del servicio.
+Servicio independiente en `backend/src/modules/notes/`, `frontend/notes/` y el
+esquema PostgreSQL `notes`. Core controla sesiones, permisos y activación.
+La interfaz se abre en `/notes/` y admite enlaces `/notes/?id=<uuid>`. La API
+`/api/v1/notes` y los alias históricos conservan el acceso por propietario.
+Tareas y Calendario mantienen sus vínculos existentes.
 
-La migración 0021 mueve las tablas sin recrear registros y conserva UUID, fechas,
-propietarios y vínculos. Copia activación y denegaciones anteriores a ambos servicios.
-Cada uno se puede activar o desactivar sin afectar al otro ni borrar datos.
+El editor conserva Markdown como formato de almacenamiento. Usa una barra lateral
+de páginas y subpáginas, controles de formato, menú de bloques al escribir `/`,
+vista previa de cada bloque y edición del Markdown del bloque al seleccionarlo.
+Hay acciones de teclado y menú para reorganizar bloques. El módulo reutiliza
+el tema, la sesión y el botón de barra lateral de la suite.
 
-Tareas conserva note_id como vínculo opcional. Añadir o cambiar un vínculo exige
-acceso a Notas y una nota propia; conservar un vínculo existente no exige que
-Notas esté activo. Las lecturas y validación de notas pertenecen a Notas.
+El cliente guarda los cambios con una revisión. Si detecta que otra pestaña
+modificó la nota, permite exportar el borrador local antes de recargar. Las
+páginas se pueden buscar por título y cuerpo, mover y archivar. Eliminar una
+página conserva sus subpáginas en el nivel principal, conserva las tareas
+vinculadas y elimina los adjuntos de la página.
 
-El controlador y estilo visual reutilizables están en frontend/shared/records.*;
-los formularios y páginas están separados. Los estilos solo afectan al contenido
-y al editor propios, nunca a la barra global ni a sus diálogos.
+Las imágenes PNG, JPEG, GIF y WebP se suben como adjuntos privados. El navegador
+las carga bajo demanda desde Santolv. Al exportar, sus bytes se incorporan al
+Markdown como URLs de datos para que se puedan importar de nuevo. Los enlaces
+a imágenes externas se conservan y se pueden abrir de forma explícita.
 
-Comprobar cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings,
-cargo test --locked contra PostgreSQL de pruebas, los cuatro clientes y diff --check.
-
-## Editor y eliminación
-
-El editor tiene título y contenido sin bordes, acciones Archivar/Restaurar,
-Eliminar y Hecho, y fondo desenfocado con degradado. `DELETE /api/v1/notes/{id}`
-elimina únicamente una nota propia. Las tareas vinculadas se conservan y su
-`note_id` pasa a null dentro de la misma transacción; Calendario limpia sus
-referencias automáticamente. La interfaz confirma antes de eliminar.
+Comprobar `node frontend/notes/markdown.test.cjs` y, desde `backend/`,
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
+y `cargo test --locked` con un PostgreSQL de pruebas.

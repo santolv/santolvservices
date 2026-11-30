@@ -264,7 +264,7 @@ new file mode 100644
 index 0000000..ec68b5b
 --- /dev/null
 +++ b/apps/wordcraft-web/src/collab.rs
-@@ -0,0 +1,1019 @@
+@@ -0,0 +1,1069 @@
 +//! Real-time collaboration (Santolv Services): a Yrs document that mirrors the open document, kept
 +//! in step with the editor in both directions on every frame.
 +//!
@@ -654,7 +654,9 @@ index 0000000..ec68b5b
 +            let id = self.ids.get(pos.path.0[0] as usize)?.clone();
 +            let text = self.text(&txn, &id)?;
 +            // Held by the character before: the caret stays after what this user just typed.
-+            let sticky = text.sticky_index(&txn, pos.off as u32, Assoc::Before)?;
++            let paragraph = self.body.get(pos.path.0[0] as usize)?.as_para()?;
++            let offset = yrs_len(paragraph.text.get(..pos.off)?);
++            let sticky = text.sticky_index(&txn, offset, Assoc::Before)?;
 +            Some((id, sticky))
 +        })
 +    }
@@ -679,10 +681,7 @@ index 0000000..ec68b5b
 +            let sticky = StickyIndex::decode_v1(&unhex(end.get(1)?.as_str()?)?).ok()?;
 +            let index = self.ids.iter().position(|other| other.as_ref() == id)?;
 +            let text = &self.body.get(index)?.as_para()?.text;
-+            let mut off = (sticky.get_offset(&txn)?.index as usize).min(text.len());
-+            while !text.is_char_boundary(off) {
-+                off -= 1;
-+            }
++            let off = word_offset(text, sticky.get_offset(&txn)?.index);
 +            Some(Pos::body(index, off))
 +        };
 +        Some((read(state.get("a")?)?, read(state.get("f")?)?))
@@ -763,14 +762,8 @@ index 0000000..ec68b5b
 +            .map(|anchor| {
 +                let (id, sticky) = anchor.as_ref()?;
 +                let index = ids.iter().position(|other| other == id)?;
-+                let offset = sticky.get_offset(&txn)?.index as usize;
-+                let len = doc.body.get(index)?.as_para().map(|p| p.text.len()).unwrap_or(0);
-+                let mut off = offset.min(len);
-+                if let Some(p) = doc.body.get(index).and_then(|b| b.as_para()) {
-+                    while !p.text.is_char_boundary(off) {
-+                        off -= 1;
-+                    }
-+                }
++                let offset = sticky.get_offset(&txn)?.index;
++                let off = word_offset(&doc.body.get(index)?.as_para()?.text, offset);
 +                Some(Pos::body(index, off))
 +            })
 +            .collect();
@@ -925,6 +918,26 @@ index 0000000..ec68b5b
 +    }
 +}
 +
++// A WordCraft object marker is three UTF-8 bytes, but an embed occupies one Yrs position.
++fn yrs_width(c: char) -> u32 {
++    if c == OBJ { 1 } else { c.len_utf8() as u32 }
++}
++
++fn yrs_len(text: &str) -> u32 {
++    text.chars().map(yrs_width).sum()
++}
++
++fn word_offset(text: &str, mut offset: u32) -> usize {
++    for (at, c) in text.char_indices() {
++        let width = yrs_width(c);
++        if offset < width {
++            return at;
++        }
++        offset -= width;
++    }
++    text.len()
++}
++
 +/// Insert `p.text[from..to]` with its formatting and objects at `at` of `text`.
 +fn insert_span(text: &TextRef, txn: &mut TransactionMut, p: &Paragraph, from: usize, to: usize, at: u32) {
 +    let objects_before = p.text[..from].chars().filter(|c| *c == OBJ).count();
@@ -946,7 +959,7 @@ index 0000000..ec68b5b
 +                }
 +                let embed = objects.next().map(object_embed).unwrap_or(Any::Null);
 +                text.insert_embed_with_attributes(txn, index, embed, attrs.clone());
-+                index += OBJ.len_utf8() as u32;
++                index += 1;
 +                chunk_start = i + OBJ.len_utf8();
 +            }
 +        }
@@ -978,17 +991,19 @@ index 0000000..ec68b5b
 +    }
 +    // Text: one splice. Objects inside it come with it.
 +    let (start, removed, inserted) = santolv_office_collab::splice(&old.text, &new.text).unwrap_or((old.text.len(), 0, ""));
++    let offset = yrs_len(&old.text[..start]);
 +    if removed > 0 {
-+        text.remove_range(txn, start as u32, removed as u32);
++        text.remove_range(txn, offset, yrs_len(&old.text[start..start + removed]));
 +    }
 +    if !inserted.is_empty() {
-+        insert_span(&text, txn, new, start, start + inserted.len(), start as u32);
++        insert_span(&text, txn, new, start, start + inserted.len(), offset);
 +    }
 +    // Formatting and objects outside the splice: compare old and new byte by byte (mapped).
 +    let shift = new.text.len() as isize - old.text.len() as isize;
 +    let (old_ranges, new_ranges) = (ranges(old), ranges(new));
 +    let region = |a: usize, b: usize, mapped: &dyn Fn(usize) -> usize, txn: &mut TransactionMut| {
 +        let mut at = a;
++        let mut offset = yrs_len(&new.text[..a]);
 +        while at < b {
 +            let props = props_at(&new_ranges, at);
 +            let old_props = props_at(&old_ranges, mapped(at));
@@ -999,8 +1014,9 @@ index 0000000..ec68b5b
 +            if props != old_props
 +                && let Some(props) = props
 +            {
-+                text.format(txn, at as u32, (end - at) as u32, props_attrs(props));
++                text.format(txn, offset, yrs_len(&new.text[at..end]), props_attrs(props));
 +            }
++            offset += yrs_len(&new.text[at..end]);
 +            at = end;
 +        }
 +    };
@@ -1017,8 +1033,9 @@ index 0000000..ec68b5b
 +        let before = old_objects.iter().find(|(o, _)| *o == old_off).map(|(_, obj)| *obj);
 +        if before != Some(object) {
 +            let props = props_at(&new_ranges, off).cloned().unwrap_or_default();
-+            text.remove_range(txn, off as u32, OBJ.len_utf8() as u32);
-+            text.insert_embed_with_attributes(txn, off as u32, object_embed(object), props_attrs(&props));
++            let offset = yrs_len(&new.text[..off]);
++            text.remove_range(txn, offset, 1);
++            text.insert_embed_with_attributes(txn, offset, object_embed(object), props_attrs(&props));
 +        }
 +        let _ = k;
 +    }
@@ -1154,6 +1171,39 @@ index 0000000..ec68b5b
 +        let (from_a, from_b) = (a.outgoing(), b.outgoing());
 +        b.receive(&from_a);
 +        a.receive(&from_b);
++    }
++
++    #[test]
++    fn inline_picture_edits_preserve_text_and_converge() {
++        let (mut a, seed) = Peer::seeding(plain(&["á", "Niño"]));
++        let mut b = Peer::joining(&seed);
++        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNCsAAAAASUVORK5CYII=";
++        a.caret(0, "á".len());
++        a.run("insert.picture", json!({"data": png, "width": 40}));
++        exchange(&mut a, &mut b);
++        for width in [65, 105, 55] {
++            let anchor = Pos::body(0, "á".len());
++            let focus = Pos::body(0, "á".len() + OBJ.len_utf8());
++            a.session.sel = Selection { anchor, focus };
++            a.run("picture.size", json!({"width": width}));
++            exchange(&mut a, &mut b);
++            assert_eq!(a.para(0).objects, b.para(0).objects);
++            assert_eq!(a.texts(), vec![format!("á{OBJ}"), "Niño".into()]);
++        }
++        b.caret(1, "Niño".len());
++        b.run("text.insert", json!({"text": "!"}));
++        a.mirror.undo.reset();
++        a.run("arrange.bounds", json!({"to": Pos::body(1, 0)}));
++        exchange(&mut a, &mut b);
++        assert_eq!(a.texts(), vec!["á".into(), format!("{OBJ}Niño!")]);
++        assert_eq!(a.texts(), b.texts());
++        assert_eq!(a.para(1).objects, b.para(1).objects);
++        a.run("edit.undo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(b.texts(), vec![format!("á{OBJ}"), "Niño!".into()]);
++        a.run("edit.redo", json!({}));
++        exchange(&mut a, &mut b);
++        assert_eq!(b.texts(), vec!["á".into(), format!("{OBJ}Niño!")]);
 +    }
 +
 +    fn plain(texts: &[&str]) -> Document {

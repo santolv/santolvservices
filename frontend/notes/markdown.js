@@ -93,7 +93,7 @@
   }
   function inline(value, target, depth = 0) {
     if (depth > 8) { target.append(value); return; }
-    const tokens = /\\([\\`*_\[\]~<>])|(`+)([^`\n]+)\2|\[([^\]\n]{1,300})\]\(([^)\s]{1,2048})\)|(\*\*|__|~~|\*|_)(?=\S)([^\n]+?)\6|<u>([^\n]+?)<\/u>/g;
+    const tokens = /\\([\\`*_\[\]~<>])|(`+)([^`\n]+)\2|\[([^\]\n]{1,300})\]\(([^)\s]{1,2048})\)|(\*{3}|_{3}|\*\*|__|~~|\*|_)(?=\S)([^\n]+?)\6|<u>([^\n]+?)<\/u>/g;
     let at = 0;
     for (const match of value.matchAll(tokens)) {
       target.append(value.slice(at, match.index));
@@ -109,6 +109,13 @@
           target.append(link);
         }
       } else {
+        if (match[6] === '***' || match[6] === '___') {
+          const strong = document.createElement('strong'), emphasis = document.createElement('em');
+          inline(match[7],emphasis,depth+1);
+          strong.append(emphasis); target.append(strong);
+          at = match.index + match[0].length;
+          continue;
+        }
         const tag = match[8] !== undefined ? 'u' : ({ '**':'strong', '__':'strong', '~~':'s', '*':'em', '_':'em' })[match[6]];
         const node = document.createElement(tag); inline(match[8] ?? match[7], node, depth + 1); target.append(node);
       }

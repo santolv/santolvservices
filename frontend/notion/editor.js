@@ -47,7 +47,7 @@
     note_conflict:'Otra pestaña cambió esta nota. Exporta tu borrador antes de recargar.',
     payload_too_large:'El archivo supera el tamaño permitido.',
   })[error.code] || error.message;
-  const noteUrl = id => '/notes/?id=' + encodeURIComponent(id);
+  const noteUrl = id => '/notion/?id=' + encodeURIComponent(id);
   const blankBlock = () => ({type:'text',raw:'',after:''});
   const ui = {notes:new Map(), results:[], expanded:new Set(), cursor:null, archived:false};
   let note, active, timer, listRequest, searchTimer, navigation = 0, ready = false;
@@ -99,7 +99,7 @@
       state.dirty = false;
       state.saving = (async () => {
         try {
-          const saved = await api('/notes/' + state.data.id,{method:'PUT',body});
+          const saved = await api('/notion/' + state.data.id,{method:'PUT',body});
           state.data = saved;
           if (state === note) {
             syncMetadata(saved);
@@ -213,7 +213,7 @@
     $('more').disabled = true;
     libraryError();
     try {
-      const data = await api('/notes?' + query,{signal:request.signal});
+      const data = await api('/notion?' + query,{signal:request.signal});
       if (request !== listRequest) return;
       ui.cursor = data.next_cursor;
       if (!append) ui.results = [];
@@ -234,7 +234,7 @@
     const query = new URLSearchParams({summary:'true',archived:String(archived),limit:'100'});
     const all = [];
     for (;;) {
-      const {items,next_cursor} = await api('/notes?' + query);
+      const {items,next_cursor} = await api('/notion?' + query);
       all.push(...items);
       if (!next_cursor) return all;
       query.set('cursor',next_cursor);
@@ -247,7 +247,7 @@
     if (!await flush() || request !== navigation) return;
     libraryError();
     try {
-      const page = options.data ?? (id ? await api('/notes/' + encodeURIComponent(id)) : null);
+      const page = options.data ?? (id ? await api('/notion/' + encodeURIComponent(id)) : null);
       if (request !== navigation) return;
       // Edits made while the requested page was loading still belong to the old page.
       if (!await flush() || request !== navigation) return;
@@ -264,6 +264,7 @@
       if (note) {
         $('title').value = note.title === 'Sin título' ? '' : note.title;
         $('archive-page').textContent = page.archived_at ? 'Restaurar' : 'Archivar';
+        $('source-tasks').hidden = !page.source_note_id;
         let parent = page.parent_id;
         while (parent && !ui.expanded.has(parent)) {
           ui.expanded.add(parent); parent = ui.notes.get(parent)?.parent_id;
@@ -273,7 +274,7 @@
         renderBlocks();
       } else $('blocks').replaceChildren();
       renderTree(); renderCrumbs();
-      if (!options.history && (id || location.search)) history.pushState(null,'',id ? noteUrl(id) : '/notes/');
+      if (!options.history && (id || location.search)) history.pushState(null,'',id ? noteUrl(id) : '/notion/');
       if (options.focus) { $('title').focus(); $('title').select(); }
       if (matchMedia('(max-width: 620px)').matches) $('document').closest('.notes-app').classList.remove('mobile-sidebar');
     } catch (error) {
@@ -283,7 +284,7 @@
   async function create(parent = null, title = 'Sin título', markdown = '') {
     if (!ready || importing || !await flush()) return;
     try {
-      const page = await api('/notes',{method:'POST',body:{title,content:markdown,parent_id:parent}});
+      const page = await api('/notion',{method:'POST',body:{title,content:markdown,parent_id:parent}});
       if (parent) ui.expanded.add(parent);
       ui.archived = false;
       $('search').value = '';
@@ -293,7 +294,7 @@
     } catch (error) { libraryError(error); }
   }
   async function movePage(id, parent_id) {
-    await api('/notes/' + id + '/parent',{method:'PUT',body:{parent_id}});
+    await api('/notion/' + id + '/parent',{method:'PUT',body:{parent_id}});
     if (parent_id) ui.expanded.add(parent_id);
     if (note?.data.id === id) note.data.parent_id = parent_id;
     await load();
@@ -359,9 +360,10 @@
     const value = M.field(block).value;
     if (block.type === 'image') {
       const {alt,url} = M.imageParts(block.raw);
-      if (M.imagePath.test(url)) {
+      const privateUrl = M.imageUrl(url);
+      if (privateUrl) {
         const figure = element('figure'), image = element('img');
-        image.src = url; image.alt = alt; image.loading = 'lazy'; image.decoding = 'async';
+        image.src = privateUrl; image.alt = alt; image.loading = 'lazy'; image.decoding = 'async';
         image.addEventListener('error', () => figure.replaceChildren(element('figcaption','','Imagen no disponible')));
         figure.append(image);
         if (alt) figure.append(element('figcaption','',alt));
@@ -787,10 +789,12 @@ function normalize(value) {
         }
         case 'copy': await navigator.clipboard.writeText(new URL(noteUrl(id),location.origin).href); setStatus('Enlace copiado'); break;
         case 'export': await exportMarkdown(state); break;
-        case 'tasks': if (await flush()) location.assign('/tasks/?note=' + encodeURIComponent(id)); break;
+        case 'tasks':
+          if (state.data.source_note_id && await flush()) location.assign('/tasks/?note=' + encodeURIComponent(state.data.source_note_id));
+          break;
         case 'archive': {
           if (!await flush(state) || note !== state) break;
-          const updated = await api('/notes/' + id,{method:'PUT',body:{
+          const updated = await api('/notion/' + id,{method:'PUT',body:{
             title:cleanTitle(state.title),content:content(state),archived:!state.data.archived_at,revision:state.data.updated_at
           }});
           state.data = updated;
@@ -813,7 +817,7 @@ function normalize(value) {
   async function deletePage(state) {
     if (note !== state || !await flush(state)) return;
     try {
-      await api('/notes/' + state.data.id,{method:'DELETE'});
+      await api('/notion/' + state.data.id,{method:'DELETE'});
       ui.notes.delete(state.data.id);
       await open(null);
       await load();
@@ -822,7 +826,7 @@ function normalize(value) {
   const allowedImage = /^image\/(?:png|jpeg|gif|webp)$/;
   async function uploadImage(id,file) {
     if (file.size > 8 * 1024 * 1024) throw new Error('La imagen supera el límite de 8 MB.');
-    const response = await fetch('/api/v1/notes/' + id + '/images',{
+    const response = await fetch('/api/v1/notion/' + id + '/images',{
       method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':session.csrf_token},body:file
     });
     const data = await response.json().catch(() => null);
@@ -901,7 +905,7 @@ function normalize(value) {
       const title = cleanTitle(file.name.replace(/\.(md|markdown)$/i,'').slice(0,200));
       size(output());
       if (images.size) {
-        page = await api('/notes',{method:'POST',body:{title,content:''}});
+        page = await api('/notion',{method:'POST',body:{title,content:''}});
         for (const {type,payload,blocks} of images.values()) {
           if (payload.length > Math.ceil(8 * 1024 * 1024 / 3) * 4) throw new Error('Una imagen supera el límite de 8 MB.');
           const file = new Blob([Uint8Array.fromBase64(payload)],{type});
@@ -910,13 +914,13 @@ function normalize(value) {
         }
         const content = output();
         size(content);
-        page = await api('/notes/' + page.id,{method:'PUT',body:{title,content,archived:false,revision:page.updated_at}});
-      } else page = await api('/notes',{method:'POST',body:{title,content:markdown}});
+        page = await api('/notion/' + page.id,{method:'PUT',body:{title,content,archived:false,revision:page.updated_at}});
+      } else page = await api('/notion',{method:'POST',body:{title,content:markdown}});
       ui.archived = false; $('search').value = ''; refreshSegment();
       await load();
       await open(page.id,{data:page,imported:true});
     } catch (error) {
-      if (page) await api('/notes/' + page.id,{method:'DELETE'}).catch(() => {});
+      if (page) await api('/notion/' + page.id,{method:'DELETE'}).catch(() => {});
       libraryError(error);
     } finally { importing = false; $('import').disabled = false; }
   });
@@ -924,9 +928,10 @@ function normalize(value) {
     const images = new Map();
     const output = imageBlocks(content(state),block => {
       const {alt,url} = M.imageParts(block.raw);
-      if (!M.imagePath.test(url)) return;
-      if (!images.has(url)) images.set(url,[]);
-      images.get(url).push({block,alt});
+      const privateUrl = M.imageUrl(url);
+      if (!privateUrl) return;
+      if (!images.has(privateUrl)) images.set(privateUrl,[]);
+      images.get(privateUrl).push({block,alt});
     });
     let unavailable = false;
     for (const [url,blocks] of images) {

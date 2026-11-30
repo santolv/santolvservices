@@ -4,6 +4,7 @@ pub mod documents;
 pub mod drive;
 pub mod mail;
 pub mod notes;
+pub mod notion;
 pub mod pdf;
 pub mod photos;
 pub mod presentations;
@@ -18,6 +19,7 @@ pub const REGISTERED: &[Service] = &[
     photos::SERVICE,
     calendar::SERVICE,
     notes::SERVICE,
+    notion::SERVICE,
     tasks::SERVICE,
     contacts::SERVICE,
     mail::SERVICE,

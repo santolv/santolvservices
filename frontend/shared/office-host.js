@@ -4,8 +4,8 @@
 // `<app>:save` instead of downloading. Files come from and go back to Drive through the Drive API,
 // with Drive's revision check, so a save never overwrites a newer version saved elsewhere.
 //
-// The same top-bar controls in every editor: the people editing the document with the user and
-// «Compartir» (frontend/shared/office-share.js). Saving is always automatic; the editor shows its
+// Each editor has the same sharing control and opens the suite's shared permissions dialog.
+// Saving is always automatic; the editor shows its
 // state beside its own Save button (`<app>:collab-status`), from what the server confirms.
 (() => {
   'use strict';
@@ -19,6 +19,36 @@
   // A document edited alone (too large to share) is saved this long after its last change.
   const ALONE_AUTOSAVE_MS = 2500;
   let me, file = null, dirty = false, saving = Promise.resolve(), collab = null, alone = false, aloneTimer = null;
+  let share, fileRole = 0, permissionRequest = 0, switchingDocument = false;
+  function setFileRole(role) {
+    fileRole = role;
+    share.access(role);
+    send('collab-share', {});
+    if (role < 2) clearTimeout(aloneTimer);
+  }
+  async function refreshPermissions(refreshDialog = false) {
+    const node = file;
+    if (!node) return;
+    const request = ++permissionRequest;
+    try {
+      const result = await api('/nodes/' + encodeURIComponent(node.id) + '/share-access');
+      if (file?.id !== node.id || request !== permissionRequest) return;
+      setFileRole(result.role);
+      if (refreshDialog) share.refresh();
+      if (alone && result.role === 1) editorStatus('readonly');
+    } catch (error) {
+      if (file?.id !== node.id || request !== permissionRequest) return;
+      setFileRole(0);
+      if ([403, 404].includes(error.status)) revokeAccess();
+    }
+  }
+  function revokeAccess() {
+    setFileRole(0);
+    clearTimeout(aloneTimer);
+    canvas.hidden = true;
+    canvas.inert = true;
+    show(COLLAB_STATUS.revoked[0], 'error');
+  }
   // What the page itself says (the saving state is the editor's to show).
   const COLLAB_STATUS = {
     revoked: ['Ya no tienes acceso a este documento.', 'error'],
@@ -93,6 +123,19 @@
       throw error;
     }
   }
+  async function saveCollaborativeFile() {
+    if (fileRole < 2) return;
+    try {
+      const current = await api('/nodes/' + encodeURIComponent(file.id));
+      if (fileRole >= 2 && collab?.readyToSave() && current.id === file.id) {
+        file = current;
+        send('collab-save', {});
+      }
+    } catch (error) {
+      collab?.file('error');
+      show(error.message, 'error');
+    }
+  }
   async function personalSpace() {
     const {items} = await api('/spaces');
     const space = items.find(item => item.kind === 'personal');
@@ -107,6 +150,7 @@
   async function save({name, bytes, saveAs}) {
     const data = new Uint8Array(bytes);
     const replace = file && !saveAs && name === file.name;
+    if (replace && (fileRole < 2 || (collab && !collab.readyToSave()))) return;
     // Saving the opened file is automatic: its state is the editor's indicator, and only
     // failures are also explained here.
     const quiet = replace && (collab || alone);
@@ -114,15 +158,7 @@
     if (replace) collab ? collab.file('saving') : editorStatus('saving');
     try {
       if (replace) {
-        try {
-          await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
-        } catch (error) {
-          // Another collaborator's autosave wrote a newer revision of the same shared document:
-          // this one holds at least the same accepted changes, so it is written over it.
-          if (!collab || !['revision_changed', 'revision_conflict'].includes(error.code)) throw error;
-          file = await api('/nodes/' + encodeURIComponent(file.id));
-          await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
-        }
+        await upload(data, {name, spaceId: file.space_id, parentId: file.parent_id, nodeId: file.id, revision: file.revision});
         file = await api('/nodes/' + encodeURIComponent(file.id));
         if (collab) collab.file('saved');
         else if (alone && dirty) autosaveAlone();
@@ -131,8 +167,9 @@
         const spaceId = file?.space_id || await personalSpace();
         const nodeId = await upload(data, {name, spaceId, parentId: file?.parent_id ?? null});
         if (saveAs || !file) {
-          file = await api('/nodes/' + encodeURIComponent(nodeId));
-          history.replaceState(null, '', location.pathname + '?node=' + encodeURIComponent(file.id));
+          switchingDocument = true;
+          location.replace(location.pathname + '?node=' + encodeURIComponent(nodeId));
+          return;
         }
       }
       document.title = (file?.name || name) + ' · Santolv';
@@ -146,7 +183,7 @@
   // Edited alone (not shared): saved automatically a moment after the last change.
   function autosaveAlone() {
     clearTimeout(aloneTimer);
-    if (!alone || !file || !dirty) return;
+    if (!alone || !file || !dirty || fileRole < 2) return;
     editorStatus(navigator.onLine ? 'saving' : 'offline');
     aloneTimer = setTimeout(() => { if (dirty) send('collab-save', {}); }, ALONE_AUTOSAVE_MS);
   }
@@ -183,7 +220,7 @@
     me = await api('/me');
     window.SantolvShell?.account(me, {logout: async () => { await api('/auth/logout', {method: 'POST'}); window.SantolvShell?.sessionEnded(); location.replace('/'); }, switch: async () => { await api('/auth/logout', {method: 'POST'}); location.replace('/'); }});
     window.SantolvShell?.session(me.expires_at);
-    // Top bar: who else is here, and «Compartir».
+    // Presence stays in the global bar. The editor itself opens the sharing dialog.
     const bar = document.createElement('div');
     bar.className = 'office-bar';
     const crowd = document.createElement('div');
@@ -191,7 +228,7 @@
     crowd.setAttribute('aria-label', 'Personas editando este documento');
     bar.append(crowd);
     document.querySelector('#santolv-topbar .shell-controls')?.prepend(bar);
-    window.SantolvShare?.mount({container: bar, file: () => file, api, notice: text => show(text, 'info')});
+    share = window.SantolvShare.mount({file: () => file, api});
 
     const node = params.get('node');
     let bytes = null;
@@ -199,7 +236,10 @@
       show('Abriendo el archivo…', 'pending');
       file = await api('/nodes/' + encodeURIComponent(node));
       if (file.kind !== 'file') throw new Error('Solo se pueden abrir archivos.');
+      await refreshPermissions();
+      if (!fileRole) throw new Error('No tienes acceso a este documento.');
       bytes = await download(file.id);
+      setInterval(() => { if (!canvas.hidden && !document.hidden) refreshPermissions(true); }, 5000);
       document.title = file.name + ' · Santolv';
     }
     canvas.addEventListener(config.app + ':ready', () => {
@@ -223,14 +263,19 @@
             alone = true;
             editorStatus(dirty ? 'saving' : 'saved');
             autosaveAlone();
-          } else if (state === 'stopped' || state === 'revoked') {
+          } else if (state === 'revoked') {
+            collab = null;
+            revokeAccess();
+            return;
+          } else if (state === 'stopped') {
             collab = null;
             editorStatus('');
           }
           const [text, kind] = COLLAB_STATUS[state] || ['', 'info'];
           if (text) show(text, kind);
         },
-        onSave: () => send('collab-save', {}),
+        onRole: role => { permissionRequest++; setFileRole(role); share.refresh(); },
+        onSave: saveCollaborativeFile,
         onPeers: list => people(crowd, list)
       });
     } else if (file) {
@@ -247,7 +292,7 @@
     canvas.addEventListener(config.app + ':failed', event => show('El editor no pudo iniciarse: ' + (event.detail?.error || 'error desconocido'), 'error'));
     // Collaborating, what the server stored is safe; only edits it has not confirmed would be lost.
     addEventListener('beforeunload', event => {
-      if (collab ? collab.pending() : dirty) { event.preventDefault(); event.returnValue = ''; }
+      if (!switchingDocument && (collab ? collab.pending() : dirty)) { event.preventDefault(); event.returnValue = ''; }
     });
     show('Cargando el editor…', 'pending');
     const module = await import(config.module);

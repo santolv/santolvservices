@@ -16,6 +16,7 @@
 //! | `0x85` Pong | server → client | empty |
 //! | `0x86` Error | server → client | ASCII error code |
 //! | `0x87` Diff | server → client | the update a `Sync` asked for |
+//! | `0x88` Role | server → client | the current Drive role (u8) |
 
 use uuid::Uuid;
 

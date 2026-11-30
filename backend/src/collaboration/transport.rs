@@ -86,6 +86,33 @@ struct Peer {
     role: Role,
 }
 
+async fn current_role(
+    app: &App,
+    node: Uuid,
+    user: Uuid,
+    session: &str,
+) -> Result<Role, &'static str> {
+    match permissions::session_alive(app, session).await {
+        Ok(true) => {}
+        Ok(false) => return Err("session_ended"),
+        Err(_) => return Err("permission_unavailable"),
+    }
+    crate::core::manager::require_access(&app.db, "drive", user)
+        .await
+        .map_err(|error| {
+            if error.0.is_server_error() {
+                "permission_unavailable"
+            } else {
+                "access_revoked"
+            }
+        })?;
+    match permissions::role(app, node, user).await {
+        Ok(Some(role)) => Ok(role),
+        Ok(None) => Err("access_revoked"),
+        Err(_) => Err("permission_unavailable"),
+    }
+}
+
 async fn connect(
     State(app): State<App>,
     Path(node): Path<Uuid>,
@@ -156,11 +183,28 @@ async fn session(
     peer.color = room.take_color(peer.user).to_owned();
     let (mut sink, mut stream) = socket.split();
     let (outbox, mut queue) = mpsc::channel::<Bytes>(OUTBOX);
-    // A single writer owns the socket's sending half.
+    // Recheck queued content if its authorization may have changed before delivery.
+    let mut writer_changes = permissions::changes();
+    let writer_app = app.clone();
+    let writer_session = peer.session.clone();
+    let user = peer.user;
     let writer = tokio::spawn(async move {
+        let mut allowed = true;
         while let Some(frame) = queue.recv().await {
             if frame.is_empty() {
                 break;
+            }
+            if matches!(frame[0], 0x81 | 0x82 | 0x84 | 0x87) {
+                if writer_changes.has_changed().unwrap_or(true) {
+                    let _acl = permissions::ACL.read().await;
+                    writer_changes.borrow_and_update();
+                    allowed = current_role(&writer_app, node, user, &writer_session)
+                        .await
+                        .is_ok();
+                }
+                if !allowed {
+                    continue;
+                }
             }
             if sink.send(Message::Binary(frame)).await.is_err() {
                 break;
@@ -174,9 +218,45 @@ async fn session(
             .await;
     });
     let send = |frame: Vec<u8>| outbox.try_send(frame.into()).is_ok();
+    // The client starts with Hello and its state vector; it gets what it is missing.
+    let hello = match tokio::time::timeout(HELLO, stream.next()).await {
+        Ok(Some(Ok(Message::Binary(bytes)))) => protocol::decode(&bytes),
+        _ => Err(protocol::ProtocolError::Truncated),
+    };
+    let _acl = permissions::ACL.read().await;
+    let mut changes = permissions::changes();
+    // Subscribe before the first diff so updates concurrent with Hello are not missed.
+    let members = room.channel.subscribe();
+    let welcome = match hello {
+        Ok(ClientFrame::Hello { state_vector }) => {
+            match current_role(&app, node, peer.user, &peer.session).await {
+                Ok(role) => {
+                    peer.role = role;
+                    room.diff(&state_vector).await
+                }
+                Err(reason) => Err(Error(StatusCode::FORBIDDEN, reason)),
+            }
+        }
+        Ok(_) | Err(_) => Err(Error::bad("hello_required")),
+    };
+    match welcome {
+        Ok(diff) => {
+            send(protocol::welcome(peer.role, connection, &diff));
+        }
+        Err(error) => {
+            drop(_acl);
+            room.release_color(peer.user);
+            send(protocol::error(error.1));
+            send(Vec::new());
+            let _ = writer.await;
+            return;
+        }
+    }
+
+    drop(_acl);
     // Other members' frames are forwarded by their own task, so a connection waiting for its
     // turn to persist an edit keeps receiving. A member that cannot keep up is disconnected.
-    let mut members = room.channel.subscribe();
+    let mut members = members;
     let (slow_tx, mut slow) = tokio::sync::oneshot::channel::<&'static str>();
     let forward_outbox = outbox.clone();
     let forwarder = tokio::spawn(async move {
@@ -195,29 +275,6 @@ async fn session(
         let _ = slow_tx.send(reason);
     });
 
-    // The client starts with Hello and its state vector; it gets what it is missing.
-    let hello = match tokio::time::timeout(HELLO, stream.next()).await {
-        Ok(Some(Ok(Message::Binary(bytes)))) => protocol::decode(&bytes),
-        _ => Err(protocol::ProtocolError::Truncated),
-    };
-    let welcome = match hello {
-        Ok(ClientFrame::Hello { state_vector }) => room.diff(&state_vector).await,
-        Ok(_) | Err(_) => Err(Error::bad("hello_required")),
-    };
-    match welcome {
-        Ok(diff) => {
-            send(protocol::welcome(peer.role, connection, &diff));
-        }
-        Err(error) => {
-            forwarder.abort();
-            room.release_color(peer.user);
-            send(protocol::error(error.1));
-            send(Vec::new());
-            let _ = writer.await;
-            return;
-        }
-    }
-
     let mut updates = Bucket::new(100.0, 300.0);
     let mut presence = Bucket::new(20.0, 40.0);
     let mut pings = Bucket::new(2.0, 10.0);
@@ -228,6 +285,14 @@ async fn session(
     let mut last_seen = Instant::now();
     let mut recheck = tokio::time::interval(RECHECK);
     recheck.tick().await;
+    let presence_state = |state: Option<&serde_json::Map<String, serde_json::Value>>,
+                          role: Role| {
+        json!({
+            "connection": connection, "user": peer.user, "name": peer.name,
+            "color": peer.color, "editable": role >= Role::Editor, "state": state,
+        })
+    };
+    let mut last_presence = None;
     let reason = loop {
         tokio::select! {
             incoming = tokio::time::timeout(IDLE, stream.next()) => {
@@ -262,6 +327,10 @@ async fn session(
                             send(protocol::error("rate_limited"));
                             continue;
                         }
+                        let _acl = permissions::ACL.read().await;
+                        if let Err(reason) = current_role(&app, node, peer.user, &peer.session).await {
+                            break reason;
+                        }
                         match room.diff(&state_vector).await {
                             Ok(diff) => {
                                 send(protocol::diff(&diff));
@@ -277,13 +346,15 @@ async fn session(
                     }
                     Ok(ClientFrame::Update { op, update } | ClientFrame::Seed { op, update }) => {
                         let seed = bytes.first() == Some(&0x06);
-                        if peer.role < Role::Editor {
-                            send(protocol::error("read_only"));
-                            continue;
-                        }
                         if !updates.take() || !volume.take_n(update.len() as f64) {
                             send(protocol::error("rate_limited"));
                             continue;
+                        }
+                        let _acl = permissions::ACL.read().await;
+                        match current_role(&app, node, peer.user, &peer.session).await {
+                            Ok(role) if role >= Role::Editor => {}
+                            Ok(_) => { send(protocol::error("read_only")); continue; }
+                            Err(reason) => break reason,
                         }
                         // The room broadcasts the update once its batch is stored.
                         match room.apply(peer.user, connection, op, &update, seed).await {
@@ -311,31 +382,42 @@ async fn session(
                             continue;
                         }
                         // Identity is stamped by the server; the client only says where it is.
-                        let stamped = json!({
-                            "connection": connection, "user": peer.user, "name": peer.name,
-                            "color": peer.color, "state": state,
-                        });
+                        let _acl = permissions::ACL.read().await;
+                        let role = match current_role(&app, node, peer.user, &peer.session).await {
+                            Ok(role) => role,
+                            Err(reason) => break reason,
+                        };
+                        last_presence = Some(state);
+                        let stamped = presence_state(last_presence.as_ref(), role);
                         let _ = room.channel.send(Broadcast { from: connection, frame: protocol::awareness(&stamped).into() });
                     }
                 }
             }
             reason = &mut slow => break reason.unwrap_or("room_closed"),
-            _ = recheck.tick() => {
+            _ = async { tokio::select! {
+                _ = recheck.tick() => {},
+                _ = changes.changed() => {},
+            }} => {
                 if last_seen.elapsed() > IDLE {
                     break "idle_timeout";
                 }
                 if room.poisoned.load(std::sync::atomic::Ordering::Acquire) {
                     break "room_reset";
                 }
-                match permissions::session_alive(&app, &peer.session).await {
-                    Ok(true) => {}
-                    Ok(false) => break "session_ended",
-                    Err(_) => continue,
-                }
-                match permissions::role(&app, node, peer.user).await {
-                    Ok(Some(role)) => peer.role = role,
-                    Ok(None) => break "access_revoked",
-                    Err(_) => {}
+                let _acl = permissions::ACL.read().await;
+                match current_role(&app, node, peer.user, &peer.session).await {
+                    Ok(role) if role != peer.role => {
+                        peer.role = role;
+                        send(vec![0x88, role as u8]);
+                        if last_presence.is_some() {
+                            let stamped = presence_state(last_presence.as_ref(), role);
+                            let _ = room.channel.send(Broadcast {
+                                from: connection, frame: protocol::awareness(&stamped).into(),
+                            });
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(reason) => break reason,
                 }
             }
         }

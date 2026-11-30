@@ -2126,6 +2126,238 @@ async fn workspace_owner_can_delete_contents_and_pending_uploads_durably(pool: P
 }
 
 #[sqlx::test]
+async fn drive_file_creator_is_permanent_and_managers_have_limited_grants(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let organizer = h.account("ownership-organizer").await;
+    let mut creator = h.account("ownership-creator").await;
+    let mut manager = h.account("ownership-manager").await;
+    let recipient = h.account("ownership-recipient").await;
+    let (_, space) = h
+        .json(
+            "POST",
+            "/api/v1/spaces",
+            Some(&organizer.token),
+            &[("idempotency-key", "ownership-space")],
+            json!({"name":"Oficina"}),
+        )
+        .await;
+    creator.space = id(&space, "id");
+    manager.space = creator.space;
+    let members = format!("/api/v1/spaces/{}/members", creator.space);
+    for (account, role) in [(&creator, 2), (&manager, 3)] {
+        assert_eq!(
+            h.json(
+                "PUT",
+                &members,
+                Some(&organizer.token),
+                &[],
+                json!({"user_id": account.id, "role": role})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let upload = h
+        .start(
+            &creator,
+            "Correcciones.docx",
+            b"",
+            "owner-create",
+            None,
+            None,
+            "\"1\"",
+        )
+        .await;
+    let (_, file) = h.complete(&creator, upload).await;
+    let node = id(&file, "id");
+    let path = format!("/api/v1/nodes/{node}");
+    let grants = format!("{path}/grants");
+    let revoke = format!("{grants}/revoke");
+    let access = format!("{path}/share-access");
+    let replacement = h
+        .start(
+            &manager,
+            "Correcciones.docx",
+            b"",
+            "manager-save",
+            None,
+            Some(node),
+            "\"1\"",
+        )
+        .await;
+    assert_eq!(h.complete(&manager, replacement).await.0, StatusCode::OK);
+
+    let (status, data) = h
+        .json("GET", &grants, Some(&manager.token), &[], json!(null))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(data["owner"]["user_id"], creator.id.to_string());
+    assert_eq!(data["can_grant_manager"], false);
+    for (method, endpoint, payload, expected) in [
+        (
+            "PUT",
+            &grants,
+            json!({"user_id": creator.id, "role": 1}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "POST",
+            &revoke,
+            json!({"username": creator.username}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "PUT",
+            &grants,
+            json!({"user_id": manager.id, "role": 3}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            "PUT",
+            &grants,
+            json!({"user_id": recipient.id, "role": 3}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "PUT",
+            &grants,
+            json!({"user_id": recipient.id, "role": 2, "owner_id": manager.id}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "PUT",
+            &grants,
+            json!({"user_id": recipient.id, "role": 2}),
+            StatusCode::NO_CONTENT,
+        ),
+    ] {
+        assert_eq!(
+            h.json(method, endpoint, Some(&manager.token), &[], payload)
+                .await
+                .0,
+            expected
+        );
+    }
+    assert_eq!(
+        h.json("GET", &access, Some(&recipient.token), &[], json!(null))
+            .await
+            .1["role"],
+        2
+    );
+    assert_eq!(
+        h.json("GET", &grants, Some(&recipient.token), &[], json!(null))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let destination = h
+        .folder(&manager, None, "Permisos propios", "ownership-destination")
+        .await;
+    assert_eq!(
+        h.json(
+            "PUT",
+            &format!("/api/v1/nodes/{destination}/grants"),
+            Some(&manager.token),
+            &[],
+            json!({"user_id": recipient.id, "role": 3})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.json(
+            "PATCH",
+            &path,
+            Some(&recipient.token),
+            &[
+                ("idempotency-key", "move-with-elevation"),
+                ("if-match", "\"2\"")
+            ],
+            json!({"parent_id": destination})
+        )
+        .await
+        .1["error"]["code"],
+        "move_elevates_access"
+    );
+    assert_eq!(
+        h.json(
+            "PUT",
+            &grants,
+            Some(&creator.token),
+            &[],
+            json!({"user_id": recipient.id, "role": 3})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let (_, data) = h
+        .json("GET", &grants, Some(&manager.token), &[], json!(null))
+        .await;
+    assert_eq!(data["items"][0]["manageable"], false);
+    assert_eq!(
+        h.json(
+            "POST",
+            &revoke,
+            Some(&manager.token),
+            &[],
+            json!({"user_id": recipient.id})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.json(
+            "DELETE",
+            &format!("{members}/{}", creator.id),
+            Some(&manager.token),
+            &[],
+            json!(null)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.json("GET", &access, Some(&creator.token), &[], json!(null))
+            .await
+            .1["role"],
+        3
+    );
+    assert_eq!(
+        h.json(
+            "POST",
+            &revoke,
+            Some(&creator.token),
+            &[],
+            json!({"user_id": recipient.id})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    for endpoint in [&access, &format!("{path}/content")] {
+        assert_eq!(
+            h.req("GET", endpoint, Some(&recipient.token), &[], Body::empty())
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert!(
+        sqlx::query("UPDATE nodes SET file_owner_id=$1 WHERE id=$2")
+            .bind(manager.id)
+            .bind(node)
+            .execute(&h.app.db)
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test]
 async fn sharing_and_memberships_accept_separate_usernames_and_ids(pool: PgPool) {
     let h = Harness::new(pool).await;
     let owner = h.account("sharing-owner").await;

@@ -86,8 +86,18 @@ impl Server {
     }
 
     async fn post(&self, path: &str, token: Option<&str>, body: Value) -> (u16, Value) {
+        self.call("POST", path, token, body).await
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Value,
+    ) -> (u16, Value) {
         let mut request = axum::http::Request::builder()
-            .method("POST")
+            .method(method)
             .uri(path)
             .header("host", "localhost:8080")
             .header("content-type", "application/json")
@@ -639,6 +649,84 @@ async fn offline_edits_sync_on_reconnection(pool: PgPool) {
     online.expect(0x82).await;
     assert_eq!(online.text(), back.text());
     assert!(back.text().contains("Online.") && back.text().contains("Sin conexión."));
+}
+
+#[sqlx::test]
+async fn changing_drive_grants_updates_live_editor_sessions(pool: PgPool) {
+    let server = Server::start(pool).await;
+    let owner = server.account("sharing-live-owner").await;
+    let editor = server.account("sharing-live-editor").await;
+    let node = server.file(&owner, "file").await;
+    server.grant(node, &editor, 2).await;
+    let mut writer = Client::join(&server, node, &owner).await;
+    let mut shared = Client::join(&server, node, &editor).await;
+    let grants = format!("/api/v1/nodes/{node}/grants");
+
+    let edit = writer.insert(0, "Original");
+    writer.send_update(Uuid::new_v4(), &edit).await;
+    writer.expect(0x83).await;
+    shared.expect(0x82).await;
+
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                &grants,
+                Some(&owner.token),
+                json!({"user_id": editor.id, "role": 1})
+            )
+            .await
+            .0,
+        204
+    );
+    assert_eq!(shared.expect(0x88).await, [0x88, 1]);
+    let edit = shared.insert(0, "Rechazado");
+    shared.send_update(Uuid::new_v4(), &edit).await;
+    assert_eq!(next_error(&mut shared.socket).await, "read_only");
+
+    assert_eq!(
+        server
+            .call(
+                "PUT",
+                &grants,
+                Some(&owner.token),
+                json!({"user_id": editor.id, "role": 2})
+            )
+            .await
+            .0,
+        204
+    );
+    assert_eq!(shared.expect(0x88).await, [0x88, 2]);
+    let new_doc = Doc::new();
+    let new_text = new_doc.get_or_insert_text("another");
+    new_text.push(&mut new_doc.transact_mut(), "Aceptado");
+    let edit = new_doc
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    shared.send_update(Uuid::new_v4(), &edit).await;
+    shared.expect(0x83).await;
+    writer.expect(0x82).await;
+
+    assert_eq!(
+        server
+            .post(
+                &(grants + "/revoke"),
+                Some(&owner.token),
+                json!({"user_id": editor.id})
+            )
+            .await
+            .0,
+        204
+    );
+    let edit = writer.insert(8, " protegido");
+    writer.send_update(Uuid::new_v4(), &edit).await;
+    writer.expect(0x83).await;
+    assert_eq!(next_frame(&mut shared.socket).await, b"\x86access_revoked");
+    assert_eq!(
+        server.connect(node, Some(&editor.token), None).await.err(),
+        Some(404)
+    );
+    assert_eq!(writer.text(), "Original protegido");
 }
 
 #[sqlx::test]

@@ -1,5 +1,4 @@
-/* Office editors (Documentos, Hojas de cálculo, Presentaciones, PDF): the people on the document
-   and «Compartir», at the right of the suite's top bar, identical in the four editors. */
+/* Shared presence and sharing dialog for the four Crafts. */
 .office-bar{display:flex;align-items:center;gap:10px;margin-right:4px}
 .office-people{display:flex;align-items:center;padding-left:6px}
 .office-people:empty{display:none}
@@ -7,11 +6,9 @@
 .office-person:hover{z-index:1;transform:translateY(-1px)}
 .office-person[data-more]{background:#8e8e93}
 :root[data-theme=dark] .office-person{border-color:#222227}
-.office-share-button{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px 0 12px;border:0;border-radius:999px;background:#0071e3;color:#fff;font:600 13px/1 system-ui,sans-serif;cursor:pointer;white-space:nowrap}
-.office-share-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.office-share-button:hover{background:#0077ed}.office-share-button:active{opacity:.8}
-.office-share-button:focus-visible{outline:3px solid #1687ff;outline-offset:3px}
-@media(max-width:620px){.office-share-button span{display:none}.office-share-button{width:34px;padding:0;justify-content:center}.office-people .office-person:nth-child(n+3){display:none}}
+@media(max-width:620px){.office-people .office-person:nth-child(n+3){display:none}}
+.office-stage canvas[hidden],.office-share-form[hidden]{display:none!important}
+.office-share-fixed{color:var(--ui-muted,#6e6e73);padding-right:8px}
 .office-share{box-sizing:border-box;width:min(460px,calc(100vw - 32px));padding:22px;border:1px solid var(--ui-line,#dedee5);border-radius:14px;background:var(--ui-raised,#fff);color:var(--ui-text,#1d1d1f);box-shadow:0 18px 50px rgba(0,0,0,.22);font:13px/1.4 var(--ui-font,system-ui,sans-serif)}
 .office-share::backdrop{background:rgba(0,0,0,.28)}
 .office-share h2{margin:0 0 14px;font-size:17px;font-weight:650;overflow-wrap:anywhere}
@@ -33,3 +30,10 @@
 .office-share-status{min-height:18px;margin:12px 0 0;color:var(--ui-muted,#6e6e73);overflow-wrap:anywhere}
 .office-share-status[data-state=error]{color:var(--ui-red,#d92d25)}
 .office-share-actions{display:flex;justify-content:space-between;gap:8px;margin-top:14px}
+
+@media(max-width:440px){
+  .office-share-form{flex-wrap:wrap}
+  .office-share .office-share-form input{flex-basis:100%}
+  .office-share-list li{gap:6px}
+  .office-share-list .office-share-remove{padding:0 8px}
+}

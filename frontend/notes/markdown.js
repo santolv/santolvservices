@@ -135,5 +135,17 @@
   function markdownLink(label, url, isImage = false) {
     return (isImage ? '!' : '') + '[' + label.replace(/[\]\\\r\n]/g, ' ') + '](' + url + ')';
   }
-  globalThis.NotesMarkdown = {kinds, parse, serialize, field, inline, cells, imageParts, imagePath, notePath, destination, markdownLink};
+  function formatSelection(value,start,end,left,right) {
+    const selected = value.slice(start,end);
+    const before = value.slice(0,start), after = value.slice(end);
+    let wrapped = before.endsWith(left) && after.startsWith(right);
+    if (wrapped && left === '*') {
+      // A single star inside a bold pair belongs to bold, not to italics.
+      wrapped = before.match(/\*+$/)[0].length % 2 === 1 && after.match(/^\*+/)[0].length % 2 === 1;
+    }
+    return wrapped
+      ? [start-left.length,end+right.length,selected,[0,selected.length]]
+      : [start,end,left + selected + right,[left.length,left.length + selected.length]];
+  }
+  globalThis.NotesMarkdown = {kinds, parse, serialize, field, inline, cells, imageParts, imagePath, notePath, destination, markdownLink, formatSelection};
 })();

@@ -448,7 +448,7 @@ function thumbnailSize(value){
 }
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button,[data-album]');if(!target)return;
- if(target.dataset.album){location.hash='/albums/'+target.dataset.album;return}
+ if(target.dataset.album){window.SantolvNavigation.navigate('#/albums/'+target.dataset.album);return}
  if(target.dataset.period){state.period=target.dataset.period;state.datePrefix='';state.year='';$('content').scrollTop=0;render({motion:true});return}
  if(target.dataset.bucket){if(state.period==='years'){state.year=target.dataset.bucket;state.period='months'}else{state.datePrefix=target.dataset.bucket;state.period='all'}$('content').scrollTop=0;render({motion:true});return}
  if(target.dataset.select){toggleSelection(target.dataset.select);return}if(target.dataset.photo){if(state.selecting||event.ctrlKey||event.metaKey||event.shiftKey){state.selecting=true;toggleSelection(target.dataset.photo)}else if(!$('photo-inspector').hidden){state.infoId=target.dataset.photo;updateInspector()}else openViewer(target.dataset.photo);return}
@@ -521,11 +521,28 @@ const mediaUrls=new Map(),mediaRequests=new Map();
 async function photoApi(path,{method='GET',body,headers={}}={}){
  const h=new Headers(headers);if(method!=='GET'){h.set('X-CSRF-Token',csrf);h.set('Idempotency-Key',crypto.randomUUID())}
  if(body!==undefined&&!(body instanceof Blob)&&!(body instanceof ArrayBuffer)){h.set('Content-Type','application/json');body=JSON.stringify(body)}
- const response=await fetch(API_ORIGIN+'/api/v1'+path,{method,body,headers:h,credentials:'include'});
-
- const data=response.status===204?null:await response.json();
- if(response.status===401||['password_change_required','service_forbidden','service_disabled','service_not_installed'].includes(data?.error?.code)){leavePhotos();throw new Error('Vuelve a Inicio para continuar.')}
- if(!response.ok)throw new Error(({quota_exceeded:'No queda espacio disponible.',name_already_exists:'Ya existe una foto con ese nombre.',revision_changed:'La foto ha cambiado. Actualiza la biblioteca.',workspace_sync_pending:'El servidor está organizando las carpetas. Vuelve a intentarlo.'})[data?.error?.code]||data?.error?.code||'No se pudo completar la operación.');return data
+ const safeRetry=method==='GET'||(method==='POST'&&path==='/uploads');
+ for(let attempt=0;;attempt++){
+  let response,data;
+  try{
+   response=await fetch(API_ORIGIN+'/api/v1'+path,{method,body,headers:h,credentials:'include',signal:AbortSignal.timeout(30000)});
+   const content=await response.text();
+   try{data=content?JSON.parse(content):null}catch{data=null}
+  }catch(error){
+   if(safeRetry&&attempt<2){await new Promise(r=>setTimeout(r,500*(attempt+1)));continue}
+   const failure=new Error(error.name==='TimeoutError'?'La conexión tardó demasiado. Vuelve a intentar la subida.':'Se ha interrumpido la conexión con el servidor.');
+   failure.code='connection_interrupted';throw failure;
+  }
+  if(response.status===401||['password_change_required','service_forbidden','service_disabled','service_not_installed'].includes(data?.error?.code)){leavePhotos();throw new Error('Vuelve a Inicio para continuar.')}
+  if(!response.ok){
+   if(safeRetry&&attempt<2&&[408,429,502,503,504].includes(response.status)){await new Promise(r=>setTimeout(r,500*(attempt+1)));continue}
+   const code=data?.error?.code;
+   const failure=new Error(({quota_exceeded:'No queda espacio disponible.',name_already_exists:'Ya existe una foto con ese nombre.',revision_changed:'La foto ha cambiado. Actualiza la biblioteca.',workspace_sync_pending:'El servidor está organizando las carpetas. Vuelve a intentarlo.',user_transfer_capacity:'Hay otras transferencias en curso. Vuelve a intentarlo en unos instantes.',transfer_capacity:'El servidor está ocupado con otras transferencias.'})[code]||code||(response.status>=500?'La conexión con el servidor falló (HTTP '+response.status+'). Vuelve a intentarlo.':'No se pudo completar la operación (HTTP '+response.status+').'));
+   failure.code=code;failure.status=response.status;throw failure;
+  }
+  if(data===null&&response.status!==204)throw new Error('El servidor devolvió una respuesta incompleta.');
+  return data;
+ }
 }
 function leavePhotos(){clearMedia();photos.length=0;albums.length=0;document.body.hidden=true;location.replace('/')}
 function clearMedia(){mediaGeneration++;for(const url of mediaUrls.values())URL.revokeObjectURL(url);mediaUrls.clear()}
@@ -537,7 +554,7 @@ async function loadLibrary(append=false){
 }
 function showPhotoError(error){notify(error.message||'No se pudo completar la operación.')}
 async function beginPhotos(){try{const me=await photoApi('/me');csrf=me.csrf_token||'';if(me.must_change_password){leavePhotos();return}window.SantolvShell?.session(me.expires_at);photoSpace=(await photoApi('/photos/space',{method:'POST'})).id;document.querySelector('.side-note').textContent=me.username+' · Conectado';window.SantolvShell?.account(me,{logout:endPhotosSession,switch:endPhotosSession});await loadLibrary();
- const params=new URLSearchParams(location.search),requested=params.get('photo')||params.get('album');if(requested){const data=await photoApi('/photos/library?id='+encodeURIComponent(requested));const item=data.items[0];if(item&&!item.deleted){if(item.kind==='folder'){if(!albums.some(a=>a.id===item.id))albums.push({...item,eyebrow:'Álbum',cover:''});location.hash='/albums/'+item.id}else{if(!photos.some(p=>p.id===item.id))photos.push({...item,src:'',alt:item.name,place:'Fecha de subida'});render();openViewer(item.id)}}}
+ const params=new URLSearchParams(location.search),requested=params.get('photo')||params.get('album');if(requested){const data=await photoApi('/photos/library?id='+encodeURIComponent(requested));const item=data.items[0];if(item&&!item.deleted){if(item.kind==='folder'){if(!albums.some(a=>a.id===item.id))albums.push({...item,eyebrow:'Álbum',cover:''});window.SantolvNavigation.navigate('#/albums/'+item.id)}else{if(!photos.some(p=>p.id===item.id))photos.push({...item,src:'',alt:item.name,place:'Fecha de subida'});render();openViewer(item.id)}}}
  }catch(error){libraryLoading=false;$('library').textContent='No se pudo conectar con tu biblioteca.';$('library-count').textContent='';showPhotoError(error)}}
 
 async function endPhotosSession(){if(photoBusy)throw new Error('Espera a que termine la operación de Fotos.');await photoApi('/auth/logout',{method:'POST'});window.SantolvShell?.sessionEnded();leavePhotos()}
@@ -602,15 +619,55 @@ async function trashPhoto(){const photo=photos.find(p=>p.id===state.viewerId);if
 async function restorePhoto(id){if(await persistPhoto(photos.find(p=>p.id===id),'restore'))notify('Foto restaurada.')}
 const sha256=async buffer=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),b=>b.toString(16).padStart(2,'0')).join('');
 async function uploadPhoto(file){
- // shortcut: browser hashing buffers one image (256 MiB max); use streaming hashing for larger originals.
- const buffer=await file.arrayBuffer();const upload=await photoApi('/uploads',{method:'POST',body:{space_id:photoSpace,parent_id:state.album,name:file.name,size:file.size,sha256:await sha256(buffer)}});
- let accepted=false;try{for(let offset=0;offset<file.size;offset+=1024*1024){const chunk=buffer.slice(offset,offset+1024*1024);await photoApi('/uploads/'+upload.id+'/content',{method:'PATCH',body:chunk,headers:{'Content-Type':'application/octet-stream','Upload-Offset':String(offset),'X-Chunk-SHA256':await sha256(chunk)}});notify('Subiendo '+file.name+' · '+Math.min(100,Math.round((offset+chunk.byteLength)/file.size*100))+'%')}
- await photoApi('/uploads/'+upload.id+'/complete',{method:'POST'});accepted=true;
- for(let attempt=0;attempt<120;attempt++){const status=await photoApi('/uploads/'+upload.id);if(status.state==='ready')return;if(status.completion_error)throw new Error(status.completion_error);await new Promise(resolve=>setTimeout(resolve,500))}
- throw new Error('El servidor sigue procesando '+file.name+'. Actualiza la biblioteca para comprobar el resultado.');
+ // Browser hashing buffers one original at a time; uploads are serialized.
+ const buffer=await file.arrayBuffer(),digest=await sha256(buffer);
+ const upload=await photoApi('/uploads',{method:'POST',body:{space_id:photoSpace,parent_id:state.album,name:file.name,size:file.size,sha256:digest}});
+ let accepted=false;
+ try{
+  let offset=0,retries=0;
+  while(offset<file.size){
+   const chunk=buffer.slice(offset,offset+1024*1024);
+   try{
+    await photoApi('/uploads/'+upload.id+'/content',{method:'PATCH',body:chunk,headers:{'Content-Type':'application/octet-stream','Upload-Offset':String(offset),'X-Chunk-SHA256':await sha256(chunk)}});
+    offset+=chunk.byteLength;retries=0;
+    notify('Subiendo '+file.name+' · '+Math.round(offset/file.size*100)+'%');
+   }catch(error){
+    if(retries++>=3||!(error.code==='connection_interrupted'||error.code==='offset_mismatch_query_upload_status'||[408,429,502,503,504].includes(error.status)))throw error;
+    await new Promise(r=>setTimeout(r,500*retries));
+    const status=await photoApi('/uploads/'+upload.id);
+    if(status.state!=='pending')throw error;
+    offset=status.received;
+   }
+  }
+  try{await photoApi('/uploads/'+upload.id+'/complete',{method:'POST'});accepted=true}
+  catch(error){
+   if(error.code!=='connection_interrupted'&&![502,503,504].includes(error.status))throw error;
+   const status=await photoApi('/uploads/'+upload.id);
+   if(!status.complete_requested&&status.state!=='ready'){await photoApi('/uploads/'+upload.id+'/complete',{method:'POST'})}
+   accepted=true;
+  }
+  for(let attempt=0;attempt<120;attempt++){
+   const status=await photoApi('/uploads/'+upload.id);
+   if(status.state==='ready')return;
+   if(status.completion_error)throw new Error(status.completion_error);
+   await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  throw new Error('El servidor sigue procesando '+file.name+'. Actualiza la biblioteca para comprobar el resultado.');
  }catch(error){if(!accepted)await photoApi('/uploads/'+upload.id,{method:'DELETE'}).catch(()=>{});throw error}
 }
-async function importFiles(files){if(photoBusy||!photoSpace)return;photoBusy=true;let added=0;try{for(const file of files){if(!/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type)||!file.size||file.size>256*1024*1024){notify(file.name+': admite JPEG, PNG, WebP, GIF o AVIF de hasta 256 MiB.');continue}await uploadPhoto(file);added++}if(added)notify(added+' '+(added===1?'foto guardada':'fotos guardadas')+' en el servidor.')}catch(error){showPhotoError(error)}finally{photoBusy=false;$('file-input').value='';await loadLibrary().catch(showPhotoError)}}
+async function importFiles(files){
+ if(photoBusy||!photoSpace)return;photoBusy=true;let added=0;const failures=[];
+ try{
+  for(const file of [...files]){
+   if(!/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type)||!file.size||file.size>256*1024*1024){failures.push(file.name+': admite JPEG, PNG, WebP, GIF o AVIF de hasta 256 MiB.');continue}
+   try{await uploadPhoto(file);added++;await loadLibrary()}
+   catch(error){failures.push(file.name+': '+(error.message||'No se pudo subir.'))}
+  }
+ }finally{
+  photoBusy=false;$('file-input').value='';await loadLibrary().catch(showPhotoError);
+  notify((added?added+' '+(added===1?'foto guardada':'fotos guardadas')+'. ':'')+failures.join(' · '));
+ }
+}
 async function createAlbum(){if(!photoSpace)return notify('Espera a que se conecte la biblioteca.');showInfo('Nuevo álbum','<form id="album-form"><label>Nombre<input id="album-name" required maxlength="255" autocomplete="off"></label><button class="button primary">Crear álbum</button></form>');$('album-form').addEventListener('submit',async event=>{event.preventDefault();const button=event.target.querySelector('button');button.disabled=true;try{await photoApi('/spaces/'+photoSpace+'/nodes',{method:'POST',body:{name:$('album-name').value,parent_id:null}});await closeDialog($('info-dialog'));await loadLibrary()}catch(error){showPhotoError(error)}finally{button.disabled=false}})}
 function renderSettings(){const theme=window.SantolvShell.preference();$('library').innerHTML='<div class="page-content settings">'+pageHeading('Ajustes','Tu fototeca, a tu manera.')+'<h2>Apariencia</h2><div class="group"><label class="setting-row">Tema<select id="theme-select" data-shell-theme-select><option value="system">Según el sistema</option><option value="light">Claro</option><option value="dark">Oscuro</option></select></label></div><h2>Biblioteca</h2><p>Conectada al servidor Santolv. Favoritos, álbumes, fotos y papelera se guardan en tu cuenta.</p><p>Las fechas corresponden a la subida. La búsqueda abarca las fotos cargadas; usa Cargar más para continuar.</p><p>Esta versión muestra originales JPEG, PNG, WebP, GIF y AVIF de hasta 256 MiB. Se generan versiones WebP de 1280 px. La reproducción de vídeo queda pendiente.</p></div>';$('theme-select').value=theme;$('theme-select').addEventListener('change',event=>setTheme(event.target.value))}
 $('load-more').addEventListener('click',async()=>{const button=$('load-more');button.disabled=true;try{await loadLibrary(true)}catch(error){showPhotoError(error)}finally{button.disabled=false}});

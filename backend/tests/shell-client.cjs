@@ -55,3 +55,17 @@ home.window.SantolvShell.avatar(avatar,{username:'prueba',display_name:'Ana Góm
 assert.equal(avatar.textContent,'AG');
 assert.equal(avatar.dataset.avatarColor,'plum');
 console.log('PASS tema global, pestañas, sistema y panel compartido en escritorio y móvil.');
+
+{
+ const navCode=fs.readFileSync(path.join(__dirname,'../../frontend/shared/shell.js'),'utf8').split('// Shared by Inicio')[0];
+ const pushes=[],replacements=[],events={};
+ const location={href:'http://localhost:8443/photos/',origin:'http://localhost:8443',pathname:'/photos/',search:'',replace(url){this.destination=url}};
+ const history={state:null,pushState(...args){pushes.push(args)},replaceState(...args){replacements.push(args);location.href=String(args[2]);location.search=new URL(location.href).search}};
+ const window={history,dispatchEvent(event){events.hashchange=event}};
+ vm.runInNewContext(navCode,{URL,location,history,window,HashChangeEvent:class{constructor(type,values){Object.assign(this,values);this.type=type}},document:{addEventListener(type,fn){events[type]=fn}}});
+ history.pushState({page:1},'','/photos/?photo=1');
+ assert.equal(pushes.length,0);assert.equal(replacements.length,1);
+ history.pushState(null,'','/drive/');assert.equal(pushes.length,1);
+ window.SantolvNavigation.navigate('#/favorites');
+ assert.equal(pushes.length,1);assert.equal(events.hashchange.newURL,'http://localhost:8443/photos/?photo=1#/favorites');
+}

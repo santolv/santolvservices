@@ -1,3 +1,4 @@
+mod archive;
 mod domain;
 use crate::{App, core::manager::Service};
 use axum::{
@@ -18,6 +19,7 @@ pub const SERVICE: Service = Service {
 
 fn routes() -> Router<App> {
     Router::new()
+        .route("/api/v1/drive/archive", post(archive::download))
         .route("/api/v1/shared", get(domain::shared))
         .route("/api/v1/nodes/{id}/share-access", get(domain::share_access))
         .route("/api/v1/recent", get(domain::recent))

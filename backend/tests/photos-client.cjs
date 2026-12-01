@@ -38,11 +38,11 @@ const client=html.slice(html.indexOf('const API_ORIGIN=')).split('</script>')[0]
 const requests=[],photos=[{id:'photo',revision:4,favorite:false}],elements=new Map();
 const $=id=>{if(!elements.has(id))elements.set(id,{hidden:true,value:'',addEventListener(){}});return elements.get(id)};
 let reply={ok:true,status:200,data:{revision:5,favorite:true}};
-const context=vm.createContext({Headers,Blob,ArrayBuffer,Uint8Array,URL,crypto:require('node:crypto').webcrypto,console,setTimeout,photos,albums:[],
+const context=vm.createContext({Headers,Blob,AbortSignal,ArrayBuffer,Uint8Array,URL,crypto:require('node:crypto').webcrypto,console,setTimeout,photos,albums:[],
  state:{route:'photos',selected:new Set()},$,render(){},updateViewer(){},notify(){},route(){},restoreThumbnailSize(){},layoutPhotoGrid(){},ResizeObserver:class{observe(){}},
  location:{protocol:'http:',hash:'',assign(){}},window:{addEventListener(){}},
  IntersectionObserver:class{observe(){}unobserve(){}disconnect(){}},
- fetch:async(url,options)=>{requests.push({url,options});return {...reply,json:async()=>reply.data}}
+ fetch:async(url,options)=>{requests.push({url,options});return {...reply,json:async()=>reply.data,text:async()=>JSON.stringify(reply.data)}}
 });
 vm.runInContext(client,context);
 (async()=>{
@@ -64,5 +64,10 @@ vm.runInContext(client,context);
  assert.equal(requests.at(-1).options.headers.has('authorization'),false);
  assert(!html.includes("const photos = [\n      {"));
  assert(html.includes("'/spaces/'+photoSpace+'/nodes'"));
+ let tries=0;context.fetch=async()=>{tries++;return tries===1?{ok:false,status:502,text:async()=>'<html>Bad gateway</html>'}:{ok:true,status:200,text:async()=>JSON.stringify({id:'recovered'})}};
+ assert.equal((await vm.runInContext("photoApi('/uploads',{method:'POST',body:{name:'retry.png'}})",context)).id,'recovered');assert.equal(tries,2);
+ const uploaded=[],notifications=[];context.recordUpload=name=>uploaded.push(name);context.notify=text=>notifications.push(text);vm.runInContext("photoSpace='space';uploadPhoto=async file=>{if(file.name==='bad.png')throw Error('Conexión interrumpida');recordUpload(file.name)};loadLibrary=async()=>{}",context);
+ await vm.runInContext("importFiles([{name:'first.png',type:'image/png',size:3},{name:'bad.png',type:'image/png',size:3},{name:'last.png',type:'image/png',size:3}])",context);
+ assert.deepEqual(uploaded,['first.png','last.png']);assert(notifications.at(-1).includes('bad.png: Conexión interrumpida'));assert.equal(vm.runInContext('photoBusy',context),false);
  console.log('PASS Photos credentials, CSRF, revisions, binary body and confirmed state.');
 })().catch(error=>{console.error(error);process.exitCode=1});

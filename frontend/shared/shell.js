@@ -1,3 +1,35 @@
+// Internal pages share one history entry per visit to a service.
+(() => {
+  if (!window.history || !location.pathname) return;
+  const service = url => url.pathname.split('/').filter(Boolean)[0] || '';
+  const current = service(new URL(location.href));
+  const push = history.pushState.bind(history);
+  history.pushState = (state, title, url) => {
+    const destination = new URL(url || location.href, location.href);
+    if (destination.origin === location.origin && service(destination) === current) {
+      history.replaceState(state, title, destination.href);
+    } else push(state, title, url);
+  };
+  function navigate(url) {
+    const destination = new URL(url, location.href);
+    if (destination.pathname === location.pathname && destination.search === location.search) {
+      const oldURL = location.href;
+      if (destination.href === oldURL) return;
+      history.replaceState(history.state, '', destination.href);
+      window.dispatchEvent(new HashChangeEvent('hashchange', {oldURL, newURL: destination.href}));
+    } else location.replace(destination.href);
+  }
+  document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href]');
+    if (!link || link.download || link.target || link.hasAttribute('data-native-history')) return;
+    const destination = new URL(link.href, location.href);
+    if (destination.origin !== location.origin || !current || service(destination) !== current) return;
+    event.preventDefault();
+    navigate(destination.href);
+  });
+  window.SantolvNavigation = {navigate};
+})();
 // Shared by Inicio, Drive, Fotos and Cuenta.
 (() => {
   'use strict';

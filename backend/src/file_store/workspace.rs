@@ -151,12 +151,51 @@ pub async fn content_path_tx(
     if let Some(e) = entry {
         let path = entry_path(tx, &root.join(directory), e.node_id).await?;
         if let Some(content_name) = e.content_name {
-            let path = path.join(content_name);
+            let path = path.join(&content_name);
             if let Ok(info) = tokio::fs::symlink_metadata(&path).await {
                 if !info.is_file() || storage::unsafe_link(&info) {
                     return Err(Error::unavailable());
                 }
                 return Ok(path);
+            }
+            // A committed node can still have its bytes in the durable move journal
+            // after an interruption. Verify those bytes before using a recovery path.
+            let intents: Vec<(Uuid,String,String)> = sqlx::query_as(
+                "WITH RECURSIVE parents AS (SELECT node_id,parent_id,0 AS depth FROM workspace_entries WHERE node_id=$1
+                 UNION ALL SELECT e.node_id,e.parent_id,p.depth+1 FROM workspace_entries e JOIN parents p ON e.node_id=p.parent_id WHERE p.depth<128)
+                 SELECT m.node_id,m.source,m.target FROM parents p JOIN workspace_moves m ON m.node_id=p.node_id ORDER BY p.depth",
+            ).bind(e.node_id).fetch_all(&mut **tx).await?;
+            if !intents.is_empty() {
+                let expected: (i64, String) =
+                    sqlx::query_as("SELECT size,sha256 FROM objects WHERE id=$1 AND state='ready'")
+                        .bind(object)
+                        .fetch_one(&mut **tx)
+                        .await?;
+                for (moving, source, target) in intents {
+                    let source = PathBuf::from(source);
+                    let target = PathBuf::from(target);
+                    if !source.starts_with(root.join(directory))
+                        || !target.starts_with(root.join(directory))
+                    {
+                        continue;
+                    }
+                    let Ok(relative) = path.strip_prefix(&source) else {
+                        continue;
+                    };
+                    for candidate in [
+                        root.join(".temporal/movimientos")
+                            .join(moving.to_string())
+                            .join(relative),
+                        target.join(relative),
+                    ] {
+                        if storage::checksum(&candidate)
+                            .await
+                            .is_ok_and(|actual| actual == expected)
+                        {
+                            return Ok(candidate);
+                        }
+                    }
+                }
             }
             if !tokio::fs::try_exists(storage::object(root, directory, object, name)).await? {
                 return Ok(path);

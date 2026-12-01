@@ -5475,3 +5475,145 @@ async fn simple_storage_adopts_legacy_copy_and_trash_names_are_distinct(pool: Pg
     assert!(home.join("archivos/Uno/Documentos").is_dir());
     assert!(home.join("archivos/Dos/Documentos").is_dir());
 }
+
+#[sqlx::test]
+async fn downloads_remain_available_during_interrupted_named_moves(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let owner = h.account("move-interrupted-reader").await;
+    let upload = h
+        .start(
+            &owner,
+            "original.txt",
+            b"conservar",
+            "interrupted-upload",
+            None,
+            None,
+            "\"1\"",
+        )
+        .await;
+    assert_eq!(
+        h.chunk(&owner, upload, 0, b"conservar", true).await,
+        StatusCode::OK
+    );
+    let (_, result) = h.complete(&owner, upload).await;
+    let file = id(&result, "id");
+    let directory = h.directory(upload).await;
+    let old = h.app.root.join(&directory).join("archivos/original.txt");
+    let target = h.app.root.join(&directory).join("archivos/renamed.txt");
+    let stage = h
+        .app
+        .root
+        .join(".temporal/movimientos")
+        .join(file.to_string());
+    sqlx::query("INSERT INTO workspace_moves(node_id,source,target) VALUES($1,$2,$3)")
+        .bind(file)
+        .bind(old.to_string_lossy().as_ref())
+        .bind(target.to_string_lossy().as_ref())
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+    tokio::fs::rename(&old, &stage).await.unwrap();
+    sqlx::query("UPDATE nodes SET name='renamed.txt',revision=revision+1 WHERE id=$1")
+        .bind(file)
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+    let (status, _, bytes) = h
+        .req(
+            "GET",
+            &format!("/api/v1/nodes/{file}/content"),
+            Some(&owner.token),
+            &[],
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(bytes, b"conservar");
+    santolvdrive::workspace::sync_node(&h.app, file)
+        .await
+        .unwrap();
+    assert_eq!(
+        tokio::fs::read(target.join("renamed.txt")).await.unwrap(),
+        b"conservar"
+    );
+}
+
+#[sqlx::test]
+async fn drive_selection_archive_preserves_paths_and_requires_each_permission(pool: PgPool) {
+    use std::io::{Cursor, Read};
+    let h = Harness::new(pool).await;
+    let owner = h.account("archive-owner").await;
+    let outsider = h.account("archive-outsider").await;
+    let folder = h.folder(&owner, None, "Carpeta", "archive-folder").await;
+    let upload = h
+        .start(
+            &owner,
+            "original.txt",
+            b"conservar",
+            "archive-upload",
+            Some(folder),
+            None,
+            "\"1\"",
+        )
+        .await;
+    assert_eq!(
+        h.chunk(&owner, upload, 0, b"conservar", true).await,
+        StatusCode::OK
+    );
+    let (_, result) = h.complete(&owner, upload).await;
+    let file = id(&result, "id");
+    let (status, headers, bytes) = h
+        .req(
+            "POST",
+            "/api/v1/drive/archive",
+            Some(&owner.token),
+            &[("content-type", "application/json")],
+            Body::from(json!({"nodes":[folder,file]}).to_string()),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    assert_eq!(headers["content-type"], "application/zip");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), 2);
+    let mut content = String::new();
+    archive
+        .by_name("Carpeta/original.txt")
+        .unwrap()
+        .read_to_string(&mut content)
+        .unwrap();
+    assert_eq!(content, "conservar");
+    assert_eq!(
+        h.json(
+            "POST",
+            "/api/v1/drive/archive",
+            Some(&outsider.token),
+            &[],
+            json!({"nodes":[file]})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.json(
+            "POST",
+            "/api/v1/drive/archive",
+            Some(&owner.token),
+            &[],
+            json!({"nodes":[]})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}

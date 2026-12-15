@@ -16,7 +16,39 @@ use sqlx::Row;
 use std::{
     collections::HashSet,
     io::{Read, Seek, SeekFrom, Write},
+    path::{Component, Path},
+    time::{Duration, Instant},
 };
+
+const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
+const ARCHIVE_DEADLINE: Duration = Duration::from_secs(120);
+
+fn valid_archive_path(path: &str) -> bool {
+    // Enclosed semantics: relative, Normal components only, no traversal.
+    if path.is_empty() || path.starts_with(['/', '\\']) {
+        return false;
+    }
+    let mut components = 0usize;
+    for part in Path::new(path).components() {
+        if !matches!(part, Component::Normal(_)) {
+            return false;
+        }
+        components += 1;
+    }
+    if components == 0 || Path::new(path).is_absolute() {
+        return false;
+    }
+    // Every '/'-separated segment must be a valid disk name as-is.
+    path.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && !segment
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+            && storage::disk_filename(segment) == segment
+    }) && path.split('/').count() == components
+}
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -78,6 +110,9 @@ pub async fn download(
         let id: Uuid = row.get("id");
         files::access(&mut tx, id, user.id, 1, false).await?;
         let path: String = row.get("path");
+        if !valid_archive_path(&path) {
+            return Err(Error::bad("invalid_archive_path"));
+        }
         if !names.insert(path.to_lowercase()) {
             return Err(Error::conflict("archive_duplicate_names"));
         }
@@ -90,8 +125,9 @@ pub async fn download(
             .ok_or_else(Error::denied)?;
         let object=sqlx::query("SELECT o.id,o.size,o.original_name FROM public.versions v JOIN public.objects o ON o.id=v.object_id WHERE v.id=$1 AND o.state='ready'")
             .bind(version).fetch_one(&mut *tx).await?;
-        total = total.saturating_add(object.get::<i64, _>("size") as u64);
-        if total > 1024 * 1024 * 1024 {
+        let expected = u64::try_from(object.get::<i64, _>("size")).unwrap_or(u64::MAX);
+        total = total.saturating_add(expected);
+        if total > MAX_ARCHIVE_BYTES {
             return Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "archive_too_large"));
         }
         let directory: String = row.get("storage_directory");
@@ -103,34 +139,81 @@ pub async fn download(
             object.get("original_name"),
         )
         .await?;
-        let file = storage::open_verified(&source).await?.into_std().await;
-        entries.push((path, Some(file)));
+        entries.push((path, Some((source, expected))));
     }
     storage::capacity(&app.root, total).await?;
     let file = tempfile::tempfile_in(app.root.join(".temporal"))?;
     tx.commit().await?;
+    let handle = tokio::runtime::Handle::current();
+    let started = Instant::now();
     let file = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+        let expired =
+            || std::io::Error::new(std::io::ErrorKind::TimedOut, "archive deadline exceeded");
         let mut archive = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         let mut buffer = vec![0; 64 * 1024];
+        let mut written_total = 0u64;
         for (path, source) in entries {
-            if let Some(mut source) = source {
+            if started.elapsed() > ARCHIVE_DEADLINE {
+                return Err(expired());
+            }
+            if !valid_archive_path(&path) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid_archive_path",
+                ));
+            }
+            if let Some((source_path, expected)) = source {
+                // Open/verify one file at a time, just before writing it.
+                let mut source = handle
+                    .block_on(async {
+                        let f = storage::open_verified(&source_path).await?;
+                        Ok::<std::fs::File, crate::error::Error>(f.into_std().await)
+                    })
+                    .map_err(std::io::Error::other)?;
+                if source.metadata()?.len() != expected {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "archive_size_mismatch",
+                    ));
+                }
                 archive
                     .start_file(path, options)
                     .map_err(std::io::Error::other)?;
+                let mut written_file = 0u64;
                 loop {
+                    if started.elapsed() > ARCHIVE_DEADLINE {
+                        return Err(expired());
+                    }
                     let len = source.read(&mut buffer)?;
                     if len == 0 {
                         break;
                     }
+                    written_file = written_file.saturating_add(len as u64);
+                    written_total = written_total.saturating_add(len as u64);
+                    if written_total > MAX_ARCHIVE_BYTES {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "archive_too_large",
+                        ));
+                    }
                     archive.write_all(&buffer[..len])?;
+                }
+                if written_file != expected {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "archive_size_mismatch",
+                    ));
                 }
             } else {
                 archive
                     .add_directory(path, options)
                     .map_err(std::io::Error::other)?;
             }
+        }
+        if started.elapsed() > ARCHIVE_DEADLINE {
+            return Err(expired());
         }
         let mut file = archive.finish().map_err(std::io::Error::other)?;
         file.seek(SeekFrom::Start(0))?;
@@ -159,4 +242,37 @@ pub async fn download(
     headers.insert("content-length", length.to_string().parse().unwrap());
     headers.insert("cache-control", "private, no-store".parse().unwrap());
     Ok((headers, Body::from_stream(stream)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_archive_path;
+
+    #[test]
+    fn archive_paths_accept_plain_nested_names() {
+        assert!(valid_archive_path("Informe ñ.pdf"));
+        assert!(valid_archive_path("carpeta/sub/Informe ñ.pdf"));
+        assert!(valid_archive_path("a..b"));
+    }
+
+    #[test]
+    fn archive_paths_reject_traversal_and_unsafe_segments() {
+        for path in [
+            "",
+            ".",
+            "..",
+            "../escape.txt",
+            "a/../b",
+            "a//b",
+            "/absolute.txt",
+            "a\\b.txt",
+            "bad:name.txt",
+            "control\u{1}name.txt",
+            "CON.txt",
+            "trailingdot.",
+            "a/",
+        ] {
+            assert!(!valid_archive_path(path), "{path:?}");
+        }
+    }
 }

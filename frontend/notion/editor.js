@@ -51,7 +51,7 @@
   const blankBlock = () => ({type:'text',raw:'',after:''});
   const ui = {notes:new Map(), results:[], expanded:new Set(), cursor:null, archived:false};
   let note, active, timer, listRequest, searchTimer, navigation = 0, ready = false;
-  let draggedBlock, draggedPage, command, imageTarget, dialogAction, importing = false;
+  let draggedBlock, draggedPage, command, imageTarget, dialogAction, importing = false, createKey = null;
 
   function libraryError(error) {
     $('library-error').textContent = error ? errorText(error) : '';
@@ -281,10 +281,20 @@
       if (request === navigation) libraryError(error);
     }
   }
+  async function createPage(body) {
+    if (!createKey) createKey = crypto.randomUUID();
+    const response = await fetch('/api/v1/notion',{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token,'Idempotency-Key':createKey},
+      body:JSON.stringify(body)});
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw Object.assign(new Error(data?.error?.code || 'No se pudo completar la operación.'),{status:response.status,code:data?.error?.code});
+    createKey = null;
+    return data;
+  }
   async function create(parent = null, title = 'Sin título', markdown = '') {
     if (!ready || importing || !await flush()) return;
     try {
-      const page = await api('/notion',{method:'POST',body:{title,content:markdown,parent_id:parent}});
+      const page = await createPage({title,content:markdown,parent_id:parent});
       if (parent) ui.expanded.add(parent);
       ui.archived = false;
       $('search').value = '';
@@ -294,9 +304,14 @@
     } catch (error) { libraryError(error); }
   }
   async function movePage(id, parent_id) {
-    await api('/notion/' + id + '/parent',{method:'PUT',body:{parent_id}});
+    const known = note?.data.id === id ? note.data : ui.notes.get(id);
+    const revision = known?.updated_at || (await api('/notion/' + id)).updated_at;
+    await api('/notion/' + id + '/parent',{method:'PUT',body:{parent_id,revision}});
     if (parent_id) ui.expanded.add(parent_id);
-    if (note?.data.id === id) note.data.parent_id = parent_id;
+    if (note?.data.id === id) {
+      note.data = await api('/notion/' + id);
+      syncMetadata(note.data);
+    }
     await load();
     renderCrumbs();
   }
@@ -817,7 +832,7 @@ function normalize(value) {
   async function deletePage(state) {
     if (note !== state || !await flush(state)) return;
     try {
-      await api('/notion/' + state.data.id,{method:'DELETE'});
+      await api('/notion/' + state.data.id + '?revision=' + encodeURIComponent(state.data.updated_at),{method:'DELETE'});
       ui.notes.delete(state.data.id);
       await open(null);
       await load();
@@ -905,7 +920,7 @@ function normalize(value) {
       const title = cleanTitle(file.name.replace(/\.(md|markdown)$/i,'').slice(0,200));
       size(output());
       if (images.size) {
-        page = await api('/notion',{method:'POST',body:{title,content:''}});
+        page = await createPage({title,content:''});
         for (const {type,payload,blocks} of images.values()) {
           if (payload.length > Math.ceil(8 * 1024 * 1024 / 3) * 4) throw new Error('Una imagen supera el límite de 8 MB.');
           const file = new Blob([Uint8Array.fromBase64(payload)],{type});
@@ -915,12 +930,12 @@ function normalize(value) {
         const content = output();
         size(content);
         page = await api('/notion/' + page.id,{method:'PUT',body:{title,content,archived:false,revision:page.updated_at}});
-      } else page = await api('/notion',{method:'POST',body:{title,content:markdown}});
+      } else page = await createPage({title,content:markdown});
       ui.archived = false; $('search').value = ''; refreshSegment();
       await load();
       await open(page.id,{data:page,imported:true});
     } catch (error) {
-      if (page) await api('/notion/' + page.id,{method:'DELETE'}).catch(() => {});
+      if (page) await api('/notion/' + page.id + '?revision=' + encodeURIComponent(page.updated_at),{method:'DELETE'}).catch(() => {});
       libraryError(error);
     } finally { importing = false; $('import').disabled = false; }
   });

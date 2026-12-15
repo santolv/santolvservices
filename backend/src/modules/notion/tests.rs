@@ -45,12 +45,30 @@ async fn call(
     body: Value,
     expected: StatusCode,
 ) -> Value {
+    let generated = format!("auto-{}", Uuid::new_v4());
+    call_idem(api, method, path, token, body, Some(&generated), expected).await
+}
+
+async fn call_idem(
+    api: &Router,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Value,
+    key: Option<&str>,
+    expected: StatusCode,
+) -> Value {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost:8443");
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
+    }
+    if method == "POST"
+        && let Some(key) = key
+    {
+        request = request.header("idempotency-key", key);
     }
     let body = if body.is_null() {
         Body::empty()
@@ -146,7 +164,7 @@ async fn markdown_hierarchy_revisions_and_images_are_private(db: PgPool) {
         "PUT",
         &format!("{path}/parent"),
         owner_auth,
-        json!({"parent_id":child["id"]}),
+        json!({"parent_id":child["id"],"revision":parent["updated_at"]}),
         StatusCode::BAD_REQUEST,
     )
     .await;
@@ -156,13 +174,13 @@ async fn markdown_hierarchy_revisions_and_images_are_private(db: PgPool) {
         "PUT",
         &format!("{child_path}/parent"),
         visitor_auth,
-        json!({"parent_id":null}),
+        json!({"parent_id":null,"revision":parent["updated_at"]}),
         StatusCode::NOT_FOUND,
     )
     .await;
 
     let edit = json!({"title":"Padre","content":"**Cambio**","archived":false,"revision":parent["updated_at"]});
-    call(&api, "PUT", &path, owner_auth, edit.clone(), StatusCode::OK).await;
+    let edited = call(&api, "PUT", &path, owner_auth, edit.clone(), StatusCode::OK).await;
     let conflict = call(&api, "PUT", &path, owner_auth, edit, StatusCode::CONFLICT).await;
     assert_eq!(conflict["error"]["code"], "note_conflict");
     let summary = call(
@@ -235,7 +253,7 @@ async fn markdown_hierarchy_revisions_and_images_are_private(db: PgPool) {
     call(
         &api,
         "DELETE",
-        &path,
+        &format!("{path}?revision={}", edited["updated_at"].as_str().unwrap()),
         owner_auth,
         Value::Null,
         StatusCode::NO_CONTENT,
@@ -415,7 +433,7 @@ async fn split_copies_the_block_library_without_changing_original_notes(db: PgPo
     )
     .await;
     manager::set_enabled(&db, "notion", true).await.unwrap();
-    call(&api,"PUT",&notion_page,Some(&token),
+    let edited_page = call(&api,"PUT",&notion_page,Some(&token),
         json!({"title":"Solo Notion","content":"Copia editada","archived":false,"revision":page["updated_at"]}),
         StatusCode::OK).await;
     let original = call(
@@ -432,7 +450,10 @@ async fn split_copies_the_block_library_without_changing_original_notes(db: PgPo
     call(
         &api,
         "DELETE",
-        &notion_page,
+        &format!(
+            "{notion_page}?revision={}",
+            edited_page["updated_at"].as_str().unwrap()
+        ),
         Some(&token),
         Value::Null,
         StatusCode::NO_CONTENT,
@@ -460,4 +481,153 @@ async fn split_copies_the_block_library_without_changing_original_notes(db: PgPo
             .await
             .unwrap();
     assert_eq!(child_still_attached, Some(parent));
+}
+
+#[sqlx::test]
+async fn revisions_and_idempotency_keys_are_enforced(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let api = router(app_state(db.clone(), &root));
+    let (_, owner) = user(&db, "rev-owner").await;
+    let owner = Some(owner.as_str());
+    manager::set_enabled(&db, "notion", true).await.unwrap();
+
+    let missing = call_idem(
+        &api,
+        "POST",
+        NOTION,
+        owner,
+        json!({"title":"Sin clave","content":""}),
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(missing["error"]["code"], "idempotency_key_required");
+
+    let payload = json!({"title":"Página","content":"Texto","parent_id":null});
+    let first = call_idem(
+        &api,
+        "POST",
+        NOTION,
+        owner,
+        payload.clone(),
+        Some("page-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    let replay = call_idem(
+        &api,
+        "POST",
+        NOTION,
+        owner,
+        payload,
+        Some("page-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(replay["id"], first["id"]);
+    let reused = call_idem(
+        &api,
+        "POST",
+        NOTION,
+        owner,
+        json!({"title":"Otra","content":"Texto","parent_id":null}),
+        Some("page-key-1"),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(reused["error"]["code"], "idempotency_key_reused");
+
+    let path = format!("{NOTION}/{}", first["id"].as_str().unwrap());
+    let no_revision = call(
+        &api,
+        "PUT",
+        &path,
+        owner,
+        json!({"title":"X","content":"","archived":false}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(no_revision["error"]["code"], "missing_revision");
+    let edited = call(
+        &api,
+        "PUT",
+        &path,
+        owner,
+        json!({"title":"X","content":"Nuevo","archived":false,"revision":first["updated_at"]}),
+        StatusCode::OK,
+    )
+    .await;
+    let stale = call(
+        &api,
+        "PUT",
+        &path,
+        owner,
+        json!({"title":"Y","content":"","archived":false,"revision":first["updated_at"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(stale["error"]["code"], "note_conflict");
+
+    let parent_path = format!("{path}/parent");
+    let move_no_revision = call(
+        &api,
+        "PUT",
+        &parent_path,
+        owner,
+        json!({"parent_id":null}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(move_no_revision["error"]["code"], "missing_revision");
+    let move_stale = call(
+        &api,
+        "PUT",
+        &parent_path,
+        owner,
+        json!({"parent_id":null,"revision":first["updated_at"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(move_stale["error"]["code"], "note_conflict");
+    call(
+        &api,
+        "PUT",
+        &parent_path,
+        owner,
+        json!({"parent_id":null,"revision":edited["updated_at"]}),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let moved = call(&api, "GET", &path, owner, Value::Null, StatusCode::OK).await;
+    assert_ne!(moved["updated_at"], edited["updated_at"]);
+
+    let delete_no_revision = call(
+        &api,
+        "DELETE",
+        &path,
+        owner,
+        Value::Null,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(delete_no_revision["error"]["code"], "missing_revision");
+    let delete_stale = call(
+        &api,
+        "DELETE",
+        &format!("{path}?revision={}", edited["updated_at"].as_str().unwrap()),
+        owner,
+        Value::Null,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(delete_stale["error"]["code"], "note_conflict");
+    call(
+        &api,
+        "DELETE",
+        &format!("{path}?revision={}", moved["updated_at"].as_str().unwrap()),
+        owner,
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
 }

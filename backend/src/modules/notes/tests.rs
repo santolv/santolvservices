@@ -45,12 +45,30 @@ async fn call(
     body: Value,
     expected: StatusCode,
 ) -> Value {
+    let generated = format!("auto-{}", Uuid::new_v4());
+    call_idem(api, method, path, token, body, Some(&generated), expected).await
+}
+
+async fn call_idem(
+    api: &Router,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Value,
+    key: Option<&str>,
+    expected: StatusCode,
+) -> Value {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost:8443");
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
+    }
+    if method == "POST"
+        && let Some(key) = key
+    {
+        request = request.header("idempotency-key", key);
     }
     let body = if body.is_null() {
         Body::empty()
@@ -196,7 +214,7 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
         "PUT",
         &note_path,
         bob,
-        json!({"title":"Ajena", "content":"", "archived":false}),
+        json!({"title":"Ajena", "content":"", "archived":false, "revision":first["updated_at"]}),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -261,7 +279,10 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
     call(
         &api,
         "DELETE",
-        &task_path,
+        &format!(
+            "{task_path}?revision={}",
+            linked["updated_at"].as_str().unwrap()
+        ),
         bob,
         empty.clone(),
         StatusCode::NOT_FOUND,
@@ -295,7 +316,7 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
         "PUT",
         &note_path,
         alice,
-        json!({"title":"Editada","content":"Nuevo texto","archived":true}),
+        json!({"title":"Editada","content":"Nuevo texto","archived":true,"revision":first["updated_at"]}),
         StatusCode::OK,
     )
     .await;
@@ -325,7 +346,7 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
         "PUT",
         &note_path,
         alice,
-        json!({"title":"Editada","content":"Nuevo texto","archived":false}),
+        json!({"title":"Editada","content":"Nuevo texto","archived":false,"revision":archived["updated_at"]}),
         StatusCode::OK,
     )
     .await;
@@ -344,7 +365,7 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
         "PUT",
         &task_path,
         alice,
-        json!({"title":"Tarea","status":"done","priority":"high","due_at":null,"note_id":null}),
+        json!({"title":"Tarea","status":"done","priority":"high","due_at":null,"note_id":null,"revision":linked["updated_at"]}),
         StatusCode::OK,
     )
     .await;
@@ -353,7 +374,10 @@ async fn routes_use_core_permissions_and_keep_records_private(db: PgPool) {
     call(
         &api,
         "DELETE",
-        &task_path,
+        &format!(
+            "{task_path}?revision={}",
+            updated["updated_at"].as_str().unwrap()
+        ),
         alice,
         empty.clone(),
         StatusCode::NO_CONTENT,
@@ -587,7 +611,7 @@ async fn services_switch_independently_and_preserve_links(db: PgPool) {
         StatusCode::CREATED,
     )
     .await;
-    call(&api,"PUT",&format!("{}/{}",TASKS,task["id"].as_str().unwrap()),token,json!({"title":"Editada","status":"done","priority":"normal","due_at":null,"note_id":note["id"]}),StatusCode::OK).await;
+    call(&api,"PUT",&format!("{}/{}",TASKS,task["id"].as_str().unwrap()),token,json!({"title":"Editada","status":"done","priority":"normal","due_at":null,"note_id":note["id"],"revision":task["updated_at"]}),StatusCode::OK).await;
     call(
         &api,
         "POST",
@@ -763,7 +787,11 @@ async fn calendar_links_are_personal_and_recheck_both_services(db: PgPool) {
     call(
         &api,
         "DELETE",
-        &format!("{NOTES}/{}", note["id"].as_str().unwrap()),
+        &format!(
+            "{NOTES}/{}?revision={}",
+            note["id"].as_str().unwrap(),
+            note["updated_at"].as_str().unwrap()
+        ),
         b,
         Value::Null,
         StatusCode::NOT_FOUND,
@@ -772,7 +800,11 @@ async fn calendar_links_are_personal_and_recheck_both_services(db: PgPool) {
     call(
         &api,
         "DELETE",
-        &format!("{NOTES}/{}", note["id"].as_str().unwrap()),
+        &format!(
+            "{NOTES}/{}?revision={}",
+            note["id"].as_str().unwrap(),
+            note["updated_at"].as_str().unwrap()
+        ),
         a,
         Value::Null,
         StatusCode::NO_CONTENT,
@@ -822,7 +854,7 @@ async fn task_archive_is_persistent_private_and_independent_of_completion(db: Pg
     )
     .await;
     let path = format!("{TASKS}/{}", task["id"].as_str().unwrap());
-    let mut input = json!({"title":"Para archivar","status":"done","priority":"normal","due_at":null,"note_id":null,"archived":true});
+    let mut input = json!({"title":"Para archivar","status":"done","priority":"normal","due_at":null,"note_id":null,"archived":true,"revision":task["updated_at"]});
     call(&api, "PUT", &path, b, input.clone(), StatusCode::NOT_FOUND).await;
     let archived = call(&api, "PUT", &path, a, input.clone(), StatusCode::OK).await;
     assert!(archived["archived_at"].is_string());
@@ -845,9 +877,218 @@ async fn task_archive_is_persistent_private_and_independent_of_completion(db: Pg
         task["id"]
     );
     input["archived"] = json!(false);
+    input["revision"] = archived["updated_at"].clone();
     call(&api, "PUT", &path, a, input, StatusCode::OK).await;
     assert_eq!(
         call(&api, "GET", TASKS, a, Value::Null, StatusCode::OK).await["items"][0]["status"],
         "done"
     );
+}
+
+#[sqlx::test]
+async fn revisions_and_idempotency_keys_are_enforced(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let api = router(app_state(db.clone(), &root));
+    let (_, alice) = user(&db, "rev-alice").await;
+    let alice = Some(alice.as_str());
+    manager::set_enabled(&db, "notes", true).await.unwrap();
+    manager::set_enabled(&db, "tasks", true).await.unwrap();
+
+    let missing = call_idem(
+        &api,
+        "POST",
+        NOTES,
+        alice,
+        json!({"title":"Sin clave","content":""}),
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(missing["error"]["code"], "idempotency_key_required");
+
+    let payload = json!({"title":"Idempotente","content":"Texto"});
+    let first = call_idem(
+        &api,
+        "POST",
+        NOTES,
+        alice,
+        payload.clone(),
+        Some("note-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    let replay = call_idem(
+        &api,
+        "POST",
+        NOTES,
+        alice,
+        payload,
+        Some("note-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(replay["id"], first["id"]);
+    let list = call(&api, "GET", NOTES, alice, Value::Null, StatusCode::OK).await;
+    assert_eq!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["id"] == first["id"])
+            .count(),
+        1
+    );
+    let reused = call_idem(
+        &api,
+        "POST",
+        NOTES,
+        alice,
+        json!({"title":"Otra","content":"Texto"}),
+        Some("note-key-1"),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(reused["error"]["code"], "idempotency_key_reused");
+
+    let note_path = format!("{NOTES}/{}", first["id"].as_str().unwrap());
+    let no_revision = call(
+        &api,
+        "PUT",
+        &note_path,
+        alice,
+        json!({"title":"Sin revisión","content":"","archived":false}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(no_revision["error"]["code"], "missing_revision");
+    let edited = call(
+        &api,
+        "PUT",
+        &note_path,
+        alice,
+        json!({"title":"Editada","content":"Nuevo","archived":false,"revision":first["updated_at"]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_ne!(edited["updated_at"], first["updated_at"]);
+    let stale = call(
+        &api,
+        "PUT",
+        &note_path,
+        alice,
+        json!({"title":"Obsoleta","content":"","archived":false,"revision":first["updated_at"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(stale["error"]["code"], "note_changed");
+    let no_delete_revision = call(
+        &api,
+        "DELETE",
+        &note_path,
+        alice,
+        Value::Null,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(no_delete_revision["error"]["code"], "missing_revision");
+    let stale_delete = call(
+        &api,
+        "DELETE",
+        &format!(
+            "{note_path}?revision={}",
+            first["updated_at"].as_str().unwrap()
+        ),
+        alice,
+        Value::Null,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(stale_delete["error"]["code"], "note_changed");
+    call(
+        &api,
+        "DELETE",
+        &format!(
+            "{note_path}?revision={}",
+            edited["updated_at"].as_str().unwrap()
+        ),
+        alice,
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+
+    let task_payload = json!({"title":"Idempotente"});
+    let task = call_idem(
+        &api,
+        "POST",
+        TASKS,
+        alice,
+        task_payload.clone(),
+        Some("task-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    let task_replay = call_idem(
+        &api,
+        "POST",
+        TASKS,
+        alice,
+        task_payload,
+        Some("task-key-1"),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(task_replay["id"], task["id"]);
+    let task_path = format!("{TASKS}/{}", task["id"].as_str().unwrap());
+    let task_no_revision = call(
+        &api,
+        "PUT",
+        &task_path,
+        alice,
+        json!({"title":"X","status":"pending","priority":"normal","due_at":null,"note_id":null}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(task_no_revision["error"]["code"], "missing_revision");
+    let task_edited = call(
+        &api,
+        "PUT",
+        &task_path,
+        alice,
+        json!({"title":"X","status":"done","priority":"normal","due_at":null,"note_id":null,"revision":task["updated_at"]}),
+        StatusCode::OK,
+    )
+    .await;
+    let task_stale = call(
+        &api,
+        "PUT",
+        &task_path,
+        alice,
+        json!({"title":"Y","status":"pending","priority":"normal","due_at":null,"note_id":null,"revision":task["updated_at"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(task_stale["error"]["code"], "task_changed");
+    let task_no_delete = call(
+        &api,
+        "DELETE",
+        &task_path,
+        alice,
+        Value::Null,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(task_no_delete["error"]["code"], "missing_revision");
+    call(
+        &api,
+        "DELETE",
+        &format!(
+            "{task_path}?revision={}",
+            task_edited["updated_at"].as_str().unwrap()
+        ),
+        alice,
+        Value::Null,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
 }

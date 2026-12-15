@@ -10,7 +10,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::get,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -46,7 +46,7 @@ fn routes() -> Router<App> {
         )
         .layer(DefaultBodyLimit::max(640 * 1024))
 }
-#[derive(FromRow, Serialize)]
+#[derive(FromRow, Deserialize, Serialize)]
 struct Task {
     #[serde(with = "time::serde::rfc3339::option")]
     archived_at: Option<OffsetDateTime>,
@@ -125,6 +125,13 @@ struct EditTask {
     due_at: Option<String>,
     #[serde(deserialize_with = "nullable")]
     note_id: Option<Uuid>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    revision: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize)]
+struct RevisionQuery {
+    revision: Option<String>,
 }
 
 fn nullable<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -187,9 +194,38 @@ async fn list_tasks(
 async fn create_task(
     State(app): State<App>,
     user: User,
+    headers: HeaderMap,
     input: std::result::Result<Json<NewTask>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Task>)> {
     let input = body(input)?;
+    let title = validate_title(&input.title)?;
+    let due_at = due_at(input.due_at.as_deref())?;
+    let key = idempotency_key(&headers)?;
+    let due_text = due_at
+        .map(|value| {
+            value
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|_| Error::unavailable())
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let note_text = input.note_id.map(|id| id.to_string()).unwrap_or_default();
+    let fingerprint = fingerprint(
+        "tasks:create",
+        &[
+            title,
+            input.status.as_str(),
+            input.priority.as_str(),
+            &due_text,
+            &note_text,
+        ],
+    );
+    let mut tx = app.db.begin().await?;
+    if let Some(result) = idempotent_replay(&mut tx, user.id, &key, &fingerprint).await? {
+        let task: Task = serde_json::from_value(result).map_err(|_| Error::unavailable())?;
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(task)));
+    }
     if let Some(note_id) = input.note_id {
         super::notes::require_link(&app, &user, note_id).await?;
     }
@@ -200,14 +236,17 @@ async fn create_task(
     )
     .bind(user.id)
     .bind(Uuid::new_v4())
-    .bind(validate_title(&input.title)?)
+    .bind(title)
     .bind(input.status.as_str())
     .bind(input.priority.as_str())
-    .bind(due_at(input.due_at.as_deref())?)
+    .bind(due_at)
     .bind(input.note_id)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Error::denied)?;
+    let result = serde_json::to_value(&task).map_err(|_| Error::unavailable())?;
+    remember_idempotent(&mut tx, user.id, &key, &fingerprint, &result).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(task)))
 }
 
@@ -235,11 +274,13 @@ async fn update_task(
     input: std::result::Result<Json<EditTask>, JsonRejection>,
 ) -> Result<Json<Task>> {
     let input = body(input)?;
+    let revision = required_revision(input.revision)?;
+    let id = id_from_path(&id)?;
     if let Some(note_id) = input.note_id {
         let previous: Option<Option<Uuid>> =
             sqlx::query_scalar("SELECT note_id FROM tasks.tasks WHERE owner_id=$1 AND id=$2")
                 .bind(user.id)
-                .bind(id_from_path(&id)?)
+                .bind(id)
                 .fetch_optional(&app.db)
                 .await?;
         if previous != Some(Some(note_id)) {
@@ -248,37 +289,60 @@ async fn update_task(
     }
     let task = sqlx::query_as(
         "UPDATE tasks.tasks SET title=$3, status=$4, priority=$5, due_at=$6,
-           note_id=$7, updated_at=statement_timestamp(),
+           note_id=$7, updated_at=greatest(statement_timestamp(), updated_at + interval '1 microsecond'),
            archived_at=CASE WHEN $8::boolean IS NULL THEN archived_at WHEN $8 THEN COALESCE(archived_at,statement_timestamp()) ELSE NULL END
-         WHERE owner_id=$1 AND id=$2
+         WHERE owner_id=$1 AND id=$2 AND updated_at=$9
          RETURNING id, title, status, priority, due_at, note_id, archived_at, created_at, updated_at",
     )
     .bind(user.id)
-    .bind(id_from_path(&id)?)
+    .bind(id)
     .bind(validate_title(&input.title)?)
     .bind(input.status.as_str())
     .bind(input.priority.as_str())
     .bind(due_at(input.due_at.as_deref())?)
     .bind(input.note_id)
     .bind(input.archived)
+    .bind(revision)
     .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(Error::denied)?;
-    Ok(Json(task))
+    .await?;
+    match task {
+        Some(task) => Ok(Json(task)),
+        None => Err(owned_or_conflict(
+            &app.db,
+            "SELECT EXISTS(SELECT 1 FROM tasks.tasks WHERE owner_id=$1 AND id=$2)",
+            user.id,
+            id,
+            "task_changed",
+        )
+        .await),
+    }
 }
 
 async fn delete_task(
     State(app): State<App>,
     user: User,
     Path(id): Path<String>,
+    query: std::result::Result<Query<RevisionQuery>, QueryRejection>,
 ) -> Result<StatusCode> {
-    let deleted = sqlx::query("DELETE FROM tasks.tasks WHERE owner_id=$1 AND id=$2")
-        .bind(user.id)
-        .bind(id_from_path(&id)?)
-        .execute(&app.db)
-        .await?;
+    let Query(query) = query.map_err(|_| Error::bad("invalid_revision"))?;
+    let revision = revision_query(query.revision.as_deref())?;
+    let id = id_from_path(&id)?;
+    let deleted =
+        sqlx::query("DELETE FROM tasks.tasks WHERE owner_id=$1 AND id=$2 AND updated_at=$3")
+            .bind(user.id)
+            .bind(id)
+            .bind(revision)
+            .execute(&app.db)
+            .await?;
     if deleted.rows_affected() == 0 {
-        return Err(Error::denied());
+        return Err(owned_or_conflict(
+            &app.db,
+            "SELECT EXISTS(SELECT 1 FROM tasks.tasks WHERE owner_id=$1 AND id=$2)",
+            user.id,
+            id,
+            "task_changed",
+        )
+        .await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

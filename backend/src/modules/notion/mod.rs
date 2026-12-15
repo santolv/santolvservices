@@ -10,7 +10,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::get,
 };
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ fn routes() -> Router<App> {
         .layer(DefaultBodyLimit::max(640 * 1024))
         .merge(images::routes())
 }
-#[derive(FromRow, Serialize)]
+#[derive(FromRow, Deserialize, Serialize)]
 struct NotionPage {
     source_note_id: Option<Uuid>,
     parent_id: Option<Uuid>,
@@ -81,6 +81,11 @@ struct EditNote {
     archived: bool,
     #[serde(default, with = "time::serde::rfc3339::option")]
     revision: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize)]
+struct RevisionQuery {
+    revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -133,11 +138,21 @@ async fn list_notes(
 async fn create_note(
     State(app): State<App>,
     user: User,
+    headers: HeaderMap,
     input: std::result::Result<Json<NewNote>, JsonRejection>,
 ) -> Result<(StatusCode, Json<NotionPage>)> {
     let input = body(input)?;
     let title = validate_title(&input.title)?;
     validate_content(&input.content)?;
+    let key = idempotency_key(&headers)?;
+    let parent_text = input.parent_id.map(|id| id.to_string()).unwrap_or_default();
+    let fingerprint = fingerprint("notion:create", &[title, &input.content, &parent_text]);
+    let mut tx = app.db.begin().await?;
+    if let Some(result) = idempotent_replay(&mut tx, user.id, &key, &fingerprint).await? {
+        let note: NotionPage = serde_json::from_value(result).map_err(|_| Error::unavailable())?;
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(note)));
+    }
     let note = sqlx::query_as(
         "INSERT INTO notion.pages (id, owner_id, title, content, parent_id)
          SELECT $1, $2, $3, $4, $5
@@ -149,11 +164,14 @@ async fn create_note(
     .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(title)
-    .bind(input.content)
+    .bind(&input.content)
     .bind(input.parent_id)
-    .fetch_optional(&app.db)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(Error::denied)?;
+    let result = serde_json::to_value(&note).map_err(|_| Error::unavailable())?;
+    remember_idempotent(&mut tx, user.id, &key, &fingerprint, &result).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(note)))
 }
 
@@ -183,12 +201,13 @@ async fn update_note(
     let input = body(input)?;
     let title = validate_title(&input.title)?;
     validate_content(&input.content)?;
+    let revision = required_revision(input.revision)?;
     let id = id_from_path(&id)?;
     let note = sqlx::query_as(
         "UPDATE notion.pages SET title=$3, content=$4,
            updated_at=greatest(statement_timestamp(), updated_at + interval '1 microsecond'),
            archived_at=CASE WHEN $5 THEN coalesce(archived_at, statement_timestamp()) END
-         WHERE owner_id=$1 AND id=$2 AND ($6::timestamptz IS NULL OR updated_at=$6)
+         WHERE owner_id=$1 AND id=$2 AND updated_at=$6
          RETURNING id, parent_id, source_note_id, title, content, archived_at, created_at, updated_at",
     )
     .bind(user.id)
@@ -196,26 +215,19 @@ async fn update_note(
     .bind(title)
     .bind(input.content)
     .bind(input.archived)
-    .bind(input.revision)
+    .bind(revision)
     .fetch_optional(&app.db)
     .await?;
     match note {
         Some(note) => Ok(Json(note)),
-        None if input.revision.is_some() => {
-            let owned: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM notion.pages WHERE owner_id=$1 AND id=$2)",
-            )
-            .bind(user.id)
-            .bind(id)
-            .fetch_one(&app.db)
-            .await?;
-            if owned {
-                Err(Error(StatusCode::CONFLICT, "note_conflict"))
-            } else {
-                Err(Error::denied())
-            }
-        }
-        None => Err(Error::denied()),
+        None => Err(owned_or_conflict(
+            &app.db,
+            "SELECT EXISTS(SELECT 1 FROM notion.pages WHERE owner_id=$1 AND id=$2)",
+            user.id,
+            id,
+            "note_conflict",
+        )
+        .await),
     }
 }
 
@@ -223,6 +235,8 @@ async fn update_note(
 #[serde(deny_unknown_fields)]
 struct MoveNote {
     parent_id: Option<Uuid>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    revision: Option<OffsetDateTime>,
 }
 
 async fn move_note(
@@ -232,7 +246,9 @@ async fn move_note(
     input: std::result::Result<Json<MoveNote>, JsonRejection>,
 ) -> Result<StatusCode> {
     let id = id_from_path(&id)?;
-    let parent = body(input)?.parent_id;
+    let input = body(input)?;
+    let parent = input.parent_id;
+    let revision = required_revision(input.revision)?;
     let mut tx = app.db.begin().await?;
     // Serialize moves of the same tree so simultaneous moves cannot create a cycle.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('notion:' || $1::uuid::text, 0))")
@@ -268,14 +284,30 @@ async fn move_note(
             return Err(Error::bad("note_cycle"));
         }
     }
-    let moved = sqlx::query("UPDATE notion.pages SET parent_id=$3 WHERE owner_id=$1 AND id=$2")
+    let moved = sqlx::query(
+        "UPDATE notion.pages SET parent_id=$3,
+           updated_at=greatest(statement_timestamp(), updated_at + interval '1 microsecond')
+         WHERE owner_id=$1 AND id=$2 AND updated_at=$4",
+    )
+    .bind(user.id)
+    .bind(id)
+    .bind(parent)
+    .bind(revision)
+    .execute(&mut *tx)
+    .await?;
+    if moved.rows_affected() == 0 {
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM notion.pages WHERE owner_id=$1 AND id=$2)",
+        )
         .bind(user.id)
         .bind(id)
-        .bind(parent)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-    if moved.rows_affected() == 0 {
-        return Err(Error::denied());
+        return Err(if owned {
+            Error::conflict("note_conflict")
+        } else {
+            Error::denied()
+        });
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -285,15 +317,27 @@ async fn delete_note(
     State(app): State<App>,
     user: User,
     Path(id): Path<String>,
+    query: std::result::Result<Query<RevisionQuery>, QueryRejection>,
 ) -> Result<StatusCode> {
+    let Query(query) = query.map_err(|_| Error::bad("invalid_revision"))?;
+    let revision = revision_query(query.revision.as_deref())?;
     let id = id_from_path(&id)?;
-    let deleted = sqlx::query("DELETE FROM notion.pages WHERE owner_id=$1 AND id=$2")
-        .bind(user.id)
-        .bind(id)
-        .execute(&app.db)
-        .await?;
+    let deleted =
+        sqlx::query("DELETE FROM notion.pages WHERE owner_id=$1 AND id=$2 AND updated_at=$3")
+            .bind(user.id)
+            .bind(id)
+            .bind(revision)
+            .execute(&app.db)
+            .await?;
     if deleted.rows_affected() == 0 {
-        return Err(Error::denied());
+        return Err(owned_or_conflict(
+            &app.db,
+            "SELECT EXISTS(SELECT 1 FROM notion.pages WHERE owner_id=$1 AND id=$2)",
+            user.id,
+            id,
+            "note_conflict",
+        )
+        .await);
     }
     Ok(StatusCode::NO_CONTENT)
 }

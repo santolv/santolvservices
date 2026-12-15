@@ -2799,6 +2799,258 @@ async fn overwriting_folders_is_atomic_revision_checked_and_recoverable(pool: Pg
     assert_eq!(source_name, "Trabajo");
 }
 
+#[sqlx::test]
+async fn login_account_budget_applies_across_source_ips_and_unknown_users(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let a = h.account("throttle-target").await;
+    async fn login_from(h: &Harness, ip: &str, username: &str, password: &str) -> StatusCode {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header("host", h.app.origin.split("://").nth(1).unwrap())
+            .header("content-type", "application/json")
+            .extension(ConnectInfo(
+                format!("{ip}:12345")
+                    .parse::<std::net::SocketAddr>()
+                    .unwrap(),
+            ))
+            .body(Body::from(
+                json!({"username":username,"password":password,"mobile":true}).to_string(),
+            ))
+            .unwrap();
+        h.api.clone().oneshot(request).await.unwrap().status()
+    }
+    assert_eq!(
+        login_from(&h, "127.0.0.1", &a.username, "wrong password here").await,
+        StatusCode::UNAUTHORIZED
+    );
+    let account_key = format!("login-account:{}", auth::hash(&a.username));
+    let failures: i32 = sqlx::query_scalar("SELECT failures FROM login_failures WHERE key=$1")
+        .bind(&account_key)
+        .fetch_one(&h.app.db)
+        .await
+        .unwrap();
+    assert_eq!(failures, 1);
+    // The per-account backoff blocks even a fresh source address with the right password.
+    assert_eq!(
+        login_from(&h, "127.0.0.2", &a.username, "very strong test password").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // The budget key is created even when the account does not exist.
+    assert_eq!(
+        login_from(&h, "127.0.0.1", "no-such-user-1", "wrong password here").await,
+        StatusCode::UNAUTHORIZED
+    );
+    let ghost_key = format!("login-account:{}", auth::hash("no-such-user-1"));
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM login_failures WHERE key=$1)")
+            .bind(&ghost_key)
+            .fetch_one(&h.app.db)
+            .await
+            .unwrap();
+    assert!(exists);
+}
+
+#[sqlx::test]
+async fn malformed_phc_uses_dummy_and_legacy_phc_is_rehashed_on_login(pool: PgPool) {
+    use argon2::{
+        Algorithm, Argon2, Params, PasswordHasher, Version,
+        password_hash::{SaltString, rand_core::OsRng},
+    };
+    let h = Harness::new(pool).await;
+    let a = h.account("phc-user").await;
+    let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(a.id)
+        .fetch_one(&h.app.db)
+        .await
+        .unwrap();
+    assert!(stored.contains("m=19456,t=2,p=1"), "{stored}");
+    // A malformed stored hash is a plain 401 (dummy Argon2 path), never a 5xx.
+    sqlx::query("UPDATE users SET password_hash='not-a-phc' WHERE id=$1")
+        .bind(a.id)
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+    let (status, _) = h
+        .json(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            &[],
+            json!({"username":a.username,"password":"very strong test password","mobile":true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    sqlx::query("DELETE FROM login_failures")
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+    // A legacy low-parameter hash still logs in and is transparently upgraded.
+    let legacy = Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(4096, 1, 1, Some(32)).unwrap(),
+    )
+    .hash_password(
+        b"very strong test password",
+        &SaltString::generate(&mut OsRng),
+    )
+    .unwrap()
+    .to_string();
+    assert!(legacy.contains("m=4096,t=1,p=1"), "{legacy}");
+    sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
+        .bind(&legacy)
+        .bind(a.id)
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+    let (status, body) = h
+        .json(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            &[],
+            json!({"username":a.username,"password":"very strong test password","mobile":true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let upgraded: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(a.id)
+        .fetch_one(&h.app.db)
+        .await
+        .unwrap();
+    assert!(upgraded.contains("m=19456,t=2,p=1"), "{upgraded}");
+    // The rehash must not break the next login.
+    let (status, body) = h
+        .json(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            &[],
+            json!({"username":a.username,"password":"very strong test password","mobile":true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[sqlx::test]
+async fn change_password_expires_both_session_cookies(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let a = h.account("cookie-user").await;
+    let (status, headers, _) = h
+        .req(
+            "POST",
+            "/api/v1/auth/password",
+            Some(&a.token),
+            &[("content-type", "application/json")],
+            Body::from(
+                json!({"current_password":"very strong test password","new_password":"another strong password"})
+                    .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cookies: Vec<&str> = headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(cookies.len(), 2, "{cookies:?}");
+    assert!(cookies.iter().any(|c| c.contains("drive_session=;")
+        && c.contains("Path=/;")
+        && c.contains("Max-Age=0")));
+    assert!(cookies.iter().any(|c| c.contains("drive_session=;")
+        && c.contains("Path=/api/v1")
+        && c.contains("Max-Age=0")));
+}
+
+#[sqlx::test]
+async fn dispatcher_authenticates_before_routing_unknown_paths(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    assert_eq!(
+        h.req(
+            "GET",
+            "/api/v1/this-route-does-not-exist",
+            None,
+            &[],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let a = h.account("dispatcher-user").await;
+    assert_eq!(
+        h.req(
+            "GET",
+            "/api/v1/this-route-does-not-exist",
+            Some(&a.token),
+            &[],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test]
+async fn origin_refusal_carries_security_headers(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let a = h.account("header-user").await;
+    let (status, headers, _) = h
+        .req(
+            "GET",
+            "/api/v1/me",
+            Some(&a.token),
+            &[("origin", "https://evil.example")],
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(
+        headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+}
+
+#[sqlx::test]
+async fn duplicate_session_cookies_must_all_match(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let a = h.account("dup-cookie-user").await;
+    let same = format!("drive_session={0}; drive_session={0}", a.token);
+    assert_eq!(
+        h.req(
+            "GET",
+            "/api/v1/me",
+            None,
+            &[("cookie", &same)],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let different = format!("drive_session={}; drive_session={}", a.token, auth::token());
+    assert_eq!(
+        h.req(
+            "GET",
+            "/api/v1/me",
+            None,
+            &[("cookie", &different)],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 struct Harness {
     app: App,
     api: Router,

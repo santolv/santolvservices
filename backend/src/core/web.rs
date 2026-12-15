@@ -1,15 +1,69 @@
 use crate::{App, error::Result, storage};
 use axum::Json;
-use axum::{extract::State, http::StatusCode};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 
 pub async fn index() -> Json<serde_json::Value> {
     Json(serde_json::json!({"service":"Santolv Services API", "health":"/health/live"}))
 }
 
-pub async fn health(State(s): State<App>) -> Result<StatusCode> {
-    sqlx::query("SELECT 1").execute(&s.db).await?;
-    storage::capacity(&s.root, 0).await?;
-    Ok(StatusCode::NO_CONTENT)
+/// Readiness is a single generic 503 for every failure (no distinguishing error code in the
+/// body); the concrete cause is logged for the operator only.
+pub async fn health(State(s): State<App>) -> Response {
+    let ready: Result<()> = async {
+        sqlx::query("SELECT 1").execute(&s.db).await?;
+        storage::capacity(&s.root, 0).await?;
+        Ok(())
+    }
+    .await;
+    match ready {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "readiness check failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({"error": {"code": "temporarily_unavailable"}})),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Whether an address is a genuine global (public Internet) unicast address: not loopback,
+/// private, link-local, multicast, unspecified, reserved or documentation space.
+pub fn is_global_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match ip {
+        V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || o[0] >= 240)
+        }
+        V6(v6) => {
+            // Global unicast today is 2000::/3; exclude its special-purpose exceptions.
+            (v6.segments()[0] & 0xe000) == 0x2000
+                && !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !v6.is_unique_local()
+                && !v6.is_unicast_link_local()
+                // Documentation prefix 2001:db8::/32 (no stable std helper for IPv6).
+                && !(v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8)
+        }
+    }
 }
 
 /// Public names that reach this loopback server through Cloudflare Tunnel. Empty by default: the
@@ -144,6 +198,40 @@ mod tests {
             "https://suite.example.com",
         ] {
             assert!(!PublicHosts::valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_global_addresses_pass_the_proxy_check() {
+        for good in ["1.1.1.1", "8.8.8.8", "203.0.114.1", "2606:4700:4700::1111"] {
+            assert!(is_global_ip(good.parse().unwrap()), "{good}");
+        }
+        for bad in [
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "224.0.0.1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.0.2.1",
+            "198.51.100.1",
+            "203.0.113.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "fd00::1",
+            "ff02::1",
+            "2001:db8::1",
+            "100::1",
+        ] {
+            assert!(!is_global_ip(bad.parse().unwrap()), "{bad}");
         }
     }
 

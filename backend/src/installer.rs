@@ -75,6 +75,20 @@ impl Config {
         Ok(c)
     }
     pub fn from_env() -> Result<Self> {
+        // Strict parsing: only "true"/"false" are accepted when the variable is present
+        // (anything else previously and silently meant "true"); unset keeps the local default.
+        let allow_insecure_localhost = match env::var("ALLOW_INSECURE_LOCALHOST") {
+            Ok(v) if v == "true" => true,
+            Ok(v) if v == "false" => false,
+            Ok(v) => {
+                return Err(format!(
+                    "ALLOW_INSECURE_LOCALHOST must be 'true' or 'false', got {v:?}"
+                )
+                .into());
+            }
+            Err(env::VarError::NotPresent) => true,
+            Err(e) => return Err(Box::new(e)),
+        };
         let c = Self {
             database_url: env::var("DATABASE_URL")?,
             managed_postgres: None,
@@ -103,13 +117,16 @@ impl Config {
             trash_retention_days: env::var("TRASH_RETENTION_DAYS")
                 .unwrap_or("30".into())
                 .parse()?,
-            allow_insecure_localhost: env::var("ALLOW_INSECURE_LOCALHOST").as_deref()
-                != Ok("false"),
+            allow_insecure_localhost,
         };
         c.validate()?;
         Ok(c)
     }
     pub fn validate(&self) -> Result<()> {
+        let url = self.database_url.to_ascii_lowercase();
+        if url.contains("change_me") || url.contains("replace-me") {
+            return Err("database_url still contains a placeholder credential".into());
+        }
         if self.public_hosts.len() > 16 {
             return Err("at most 16 public hosts".into());
         }
@@ -196,6 +213,19 @@ pub(crate) fn prompt(label: &str) -> Result<String> {
     Ok(v.trim().into())
 }
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    // Clear orphaned temporaries from an interrupted earlier write next to the destination.
+    if let (Some(parent), Some(stem)) = (path.parent(), path.file_stem()) {
+        let prefix = format!("{}.", stem.to_string_lossy());
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(&prefix) && name.ends_with(".pending") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     if path.exists() {
         if fs::read(path)? == bytes {
             return Ok(());
@@ -206,13 +236,19 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let temporary = path.with_extension(format!("{}.pending", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut f = options.open(&temporary)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
+        // Owner-only from birth (0600 on Unix, protected ACL on Windows) before publishing.
+        permissions::private_file(&temporary)?;
         fs::rename(&temporary, path)?;
         #[cfg(unix)]
         {
@@ -230,8 +266,8 @@ pub fn credentials() -> Result<Credentials> {
 }
 pub fn credentials_for(label: &str) -> Result<Credentials> {
     let username = auth::username(&prompt(label)?)?;
-    let password = rpassword::prompt_password("Contraseña (mínimo 12 bytes): ")?;
-    auth::validate_password(&password)?;
+    let password = rpassword::prompt_password("Contraseña (mínimo 12 caracteres): ")?;
+    auth::validate_password_for(&username, &password)?;
     if password != rpassword::prompt_password("Repetir contraseña: ")? {
         return Err("passwords do not match".into());
     }

@@ -187,13 +187,15 @@ async fn asset(
     if site(&parts).is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some((_, service)) = EDITORS.iter().find(|(id, _)| *id == app) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    // Authenticate first: an unknown editor name must not be distinguishable from a known
+    // one without a valid session.
     parts.headers.remove("authorization");
     let user = match crate::auth::User::from_request_parts(&mut parts, &s.app).await {
         Ok(user) => user,
         Err(error) => return no_store(error.into_response()),
+    };
+    let Some((_, service)) = EDITORS.iter().find(|(id, _)| *id == app) else {
+        return StatusCode::NOT_FOUND.into_response();
     };
     if let Err(error) = crate::core::manager::require_access(&s.app.db, service, user.id).await {
         return no_store(error.into_response());

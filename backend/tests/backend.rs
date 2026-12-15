@@ -2865,6 +2865,123 @@ async fn photo_derivatives_are_persistent_private_and_versioned(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn photo_derivative_failures_are_dead_lettered_and_do_not_block_the_queue(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let alice = h.account("deadletter-alice").await;
+    let (_, space) = h
+        .json(
+            "POST",
+            "/api/v1/photos/space",
+            Some(&alice.token),
+            &[],
+            json!({}),
+        )
+        .await;
+    let a = Account {
+        space: id(&space, "id"),
+        ..alice
+    };
+    // Poison image uploaded first so it heads the derivative queue.
+    let poison = b"not an image";
+    let upload = h
+        .start(
+            &a,
+            "poison.png",
+            poison,
+            "deadletter-poison",
+            None,
+            None,
+            "\"1\"",
+        )
+        .await;
+    assert_eq!(h.chunk(&a, upload, 0, poison, true).await, StatusCode::OK);
+    let (status, done) = h.complete(&a, upload).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let poison_node = id(&done, "id");
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1600, 800)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    let source = encoded.into_inner();
+    let upload = h
+        .start(
+            &a,
+            "good.png",
+            &source,
+            "deadletter-good",
+            None,
+            None,
+            "\"1\"",
+        )
+        .await;
+    assert_eq!(h.chunk(&a, upload, 0, &source, true).await, StatusCode::OK);
+    let (status, done) = h.complete(&a, upload).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let good_node = id(&done, "id");
+    let app = santolvdrive::modules::photos::SERVICE.app(&h.app);
+    let worker = tokio::spawn((santolvdrive::modules::photos::SERVICE.worker)(
+        app.clone(),
+        "photos",
+    ));
+    let path = format!("/api/v1/photos/{good_node}/image/1280");
+    // The valid image queued behind the poison one is served, and the poison
+    // one has a derivative row: the queue advanced past the failure.
+    let mut ready = false;
+    for _ in 0..80 {
+        let poison_rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM photos.derivatives WHERE node_id=$1")
+                .bind(poison_node)
+                .fetch_one(&h.app.db)
+                .await
+                .unwrap();
+        let (status, _, _) = h
+            .req("GET", &path, Some(&a.token), &[], Body::empty())
+            .await;
+        if status == StatusCode::OK && poison_rows == 1 {
+            ready = true;
+            break;
+        }
+        assert!(
+            status == StatusCode::OK || status == StatusCode::ACCEPTED,
+            "unexpected status {status}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert!(ready, "queue advanced past poison job to the valid image");
+    worker.abort();
+    let (error, preview): (bool, Option<Vec<u8>>) =
+        sqlx::query_as("SELECT error,preview FROM photos.derivatives WHERE node_id=$1")
+            .bind(poison_node)
+            .fetch_one(&h.app.db)
+            .await
+            .unwrap();
+    assert!(error);
+    assert!(preview.is_none());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM photos.derivative_jobs WHERE node_id=$1"
+        )
+        .bind(poison_node)
+        .fetch_one(&h.app.db)
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        h.req(
+            "GET",
+            &format!("/api/v1/photos/{poison_node}/image/1280"),
+            Some(&a.token),
+            &[],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[sqlx::test]
 async fn overwriting_folders_is_atomic_revision_checked_and_recoverable(pool: PgPool) {
     let h = Harness::new(pool).await;
     let a = h.account("overwrite-alice").await;

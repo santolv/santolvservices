@@ -436,9 +436,10 @@ async fn maintenance(s: &App) -> Result<()> {
 }
 pub async fn run(core: App) {
     use std::{collections::HashMap, time::Duration};
-    // Supervised workers: every termination (normal or panic) is logged and the service
-    // task is restarted with capped exponential backoff (5s -> 60s). Worker semantics
-    // are unchanged; a worker that ran at least a minute restarts at the initial backoff.
+    // Supervised workers: a panicked service task is logged and restarted with capped
+    // exponential backoff (5s -> 60s); a worker that ran at least a minute restarts at
+    // the initial backoff. A worker that completes normally (e.g. the noop workers of
+    // services without a real background task) is logged once and not relaunched.
     struct Supervised {
         service: Service,
         app: App,
@@ -506,16 +507,17 @@ pub async fn run(core: App) {
                     Some(Ok((id, panicked))) => {
                         if panicked {
                             tracing::error!(service=%id, "service worker panicked; scheduling restart");
-                        } else {
-                            tracing::error!(service=%id, "service worker terminated; scheduling restart");
-                        }
-                        if let Some(entry) = running.get_mut(id) {
-                            if entry.started.elapsed() >= Duration::from_secs(60) {
-                                entry.backoff = Duration::from_secs(5);
+                            if let Some(entry) = running.get_mut(id) {
+                                if entry.started.elapsed() >= Duration::from_secs(60) {
+                                    entry.backoff = Duration::from_secs(5);
+                                }
+                                let restart_at = std::time::Instant::now() + entry.backoff;
+                                entry.backoff = (entry.backoff * 2).min(Duration::from_secs(60));
+                                pending.push((restart_at, id));
                             }
-                            let restart_at = std::time::Instant::now() + entry.backoff;
-                            entry.backoff = (entry.backoff * 2).min(Duration::from_secs(60));
-                            pending.push((restart_at, id));
+                        } else {
+                            tracing::info!(service=%id, "service worker completed");
+                            running.remove(id);
                         }
                     }
                     Some(Err(error)) => {

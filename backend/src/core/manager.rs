@@ -47,11 +47,14 @@ impl Service {
         let mut app = core.clone();
         // Bounded connection budget, declared: the core pool allows 14 connections
         // (plus a 2-connection journal pool). Each non-public service builds two Apps
-        // (routes and worker) with a pool of 3 here and a 2-connection journal pool;
-        // with 7 non-public services the worst case is 14 + 2 + 7*(3+3+2+2) = 86
+        // (routes and worker) with a pool of 10 here and a 2-connection journal pool;
+        // with 7 non-public services the worst case is 14 + 2 + 7*(10+10+2+2) = 184
         // PostgreSQL connections. Public services reuse the core pools untouched.
+        // (Integration fix: a pool of 3 starved the concurrent service workers —
+        // each pass holds a lease connection plus its working transaction — and
+        // the photo-derivatives test timed out acquiring connections.)
         app.db = PgPoolOptions::new()
-            .max_connections(3)
+            .max_connections(10)
             .acquire_timeout(std::time::Duration::from_secs(5))
             .after_connect(|connection, _| {
                 Box::pin(async move {

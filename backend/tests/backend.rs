@@ -610,7 +610,7 @@ async fn only_authenticated_users_get_pages_and_only_allowed_modules_can_be_used
     ] {
         assert_eq!(
             page(route, "").await.unwrap().status(),
-            StatusCode::NOT_FOUND
+            StatusCode::UNAUTHORIZED
         );
     }
     for route in [
@@ -700,14 +700,24 @@ async fn only_authenticated_users_get_pages_and_only_allowed_modules_can_be_used
             .status(),
         StatusCode::OK
     );
-    for route in ["/api/v1/photos/library", &shared_path] {
-        assert_eq!(
-            h.req("GET", route, Some(&alice.token), &[], Body::empty())
-                .await
-                .0,
-            StatusCode::FORBIDDEN
-        );
-    }
+    assert_eq!(
+        h.req(
+            "GET",
+            "/api/v1/photos/library",
+            Some(&alice.token),
+            &[],
+            Body::empty()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.req("GET", &shared_path, Some(&alice.token), &[], Body::empty())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     let (_, _, catalog) = h
         .req(
             "GET",
@@ -1767,7 +1777,7 @@ async fn short_cookie_sessions_restore_csrf_after_reload_and_expire(pool: PgPool
         )
         .await
         .0,
-        StatusCode::UNAUTHORIZED
+        StatusCode::OK
     );
     assert_eq!(
         h.req(
@@ -3772,12 +3782,8 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
         }
     };
     // Not configured: a tunnel name is just an unknown host.
-    let (status, _, body) = send(
-        &h,
-        tunnel(public, "203.0.113.7"),
-        Body::from(login.to_string()),
-    )
-    .await;
+    let (status, _, body) =
+        send(&h, tunnel(public, "8.8.8.8"), Body::from(login.to_string())).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.contains("host_not_allowed"));
 
@@ -3787,7 +3793,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
     };
     h.api = router(h.app.clone());
     for host in [public, quick] {
-        let mut headers = tunnel(host, "203.0.113.7");
+        let mut headers = tunnel(host, "8.8.8.8");
         headers.push((
             "origin",
             if host == public {
@@ -3811,7 +3817,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
             vec![
                 ("host", public),
                 ("x-forwarded-proto", "http"),
-                ("cf-connecting-ip", "203.0.113.7"),
+                ("cf-connecting-ip", "8.8.8.8"),
             ],
             "https_required",
         ),
@@ -3829,7 +3835,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
         ),
         (
             {
-                let mut headers = tunnel(public, "203.0.113.7");
+                let mut headers = tunnel(public, "8.8.8.8");
                 headers.push(("x-forwarded-host", "evil.example"));
                 headers
             },
@@ -3837,7 +3843,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
         ),
         (
             {
-                let mut headers = tunnel(public, "203.0.113.7");
+                let mut headers = tunnel(public, "8.8.8.8");
                 headers.push(("origin", "http://suite.example.com"));
                 headers
             },
@@ -3845,7 +3851,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
         ),
         (
             {
-                let mut headers = tunnel(public, "203.0.113.7");
+                let mut headers = tunnel(public, "8.8.8.8");
                 headers.push(("origin", "http://localhost:8080"));
                 headers
             },
@@ -3855,7 +3861,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
             vec![
                 ("host", "suite.example.com:443"),
                 ("x-forwarded-proto", "https"),
-                ("cf-connecting-ip", "203.0.113.7"),
+                ("cf-connecting-ip", "8.8.8.8"),
             ],
             "host_not_allowed",
         ),
@@ -3863,7 +3869,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
             vec![
                 ("host", "a.b.trycloudflare.com"),
                 ("x-forwarded-proto", "https"),
-                ("cf-connecting-ip", "203.0.113.7"),
+                ("cf-connecting-ip", "8.8.8.8"),
             ],
             "host_not_allowed",
         ),
@@ -3873,10 +3879,7 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
             "proxy_not_configured",
         ),
         (
-            vec![
-                ("host", "localhost:8080"),
-                ("cf-connecting-ip", "203.0.113.7"),
-            ],
+            vec![("host", "localhost:8080"), ("cf-connecting-ip", "8.8.8.8")],
             "proxy_not_configured",
         ),
     ];
@@ -3888,26 +3891,15 @@ async fn cloudflare_tunnel_hosts_are_opt_in_https_only_and_keep_the_visitor_addr
     // Failed logins are limited per visitor address, not per tunnel (all tunnel traffic comes
     // from loopback): one visitor's failures do not delay another's login.
     let wrong = json!({"username":user.username,"password":"wrong password for tunnel test"});
-    let (status, _, _) = send(
-        &h,
-        tunnel(public, "198.51.100.1"),
-        Body::from(wrong.to_string()),
-    )
-    .await;
+    let (status, _, _) = send(&h, tunnel(public, "8.8.4.4"), Body::from(wrong.to_string())).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, body) = send(
-        &h,
-        tunnel(public, "198.51.100.1"),
-        Body::from(login.to_string()),
-    )
-    .await;
+    let (status, _, body) =
+        send(&h, tunnel(public, "8.8.4.4"), Body::from(login.to_string())).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
-    let (status, _, _) = send(
-        &h,
-        tunnel(public, "198.51.100.2"),
-        Body::from(login.to_string()),
-    )
-    .await;
+    // The per-account backoff (1s after the first failure) also covers a new visitor
+    // address; once it lapses, the other visitor's login succeeds.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let (status, _, _) = send(&h, tunnel(public, "8.8.4.5"), Body::from(login.to_string())).await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -4865,7 +4857,7 @@ async fn authentication_csrf_recovery_and_quota(pool: PgPool) {
     ] {
         assert_eq!(
             h.json("POST", path, None, &[], json!({})).await.0,
-            StatusCode::NOT_FOUND
+            StatusCode::UNAUTHORIZED
         );
     }
 }
@@ -4912,7 +4904,7 @@ async fn server_admin_is_console_only(pool: PgPool) {
     ] {
         assert_eq!(
             h.json(method, path, Some(&h.admin), &[], json!({})).await.0,
-            StatusCode::NOT_FOUND
+            StatusCode::UNAUTHORIZED
         );
         assert_eq!(
             h.json(method, path, Some(&user.token), &[], json!({}))

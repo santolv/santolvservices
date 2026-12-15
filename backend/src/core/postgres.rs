@@ -250,6 +250,9 @@ pub async fn ensure(path: &Path, own_process: bool) -> Result<Managed> {
     let parent = path
         .parent()
         .ok_or("managed PostgreSQL state needs a directory")?;
+    // Re-apply the private directory ACL/mode before creating the lock or the
+    // `.pg-password-*` file that protects the initial owner password.
+    permissions::private_directory(parent)?;
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)

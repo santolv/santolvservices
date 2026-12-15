@@ -3,7 +3,7 @@ use crate::{
     error::{Error, Result},
 };
 use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
+    Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version,
     password_hash::{SaltString, rand_core::OsRng},
 };
 use axum::{
@@ -22,21 +22,35 @@ use uuid::Uuid;
 
 pub const SESSION_SECONDS: i64 = 2 * 60 * 60;
 fn cookie_session(headers: &HeaderMap) -> Result<Option<&str>> {
-    if headers.get_all("cookie").iter().count() > 1 {
-        return Err(Error::auth());
-    }
+    // Duplicate credentials are accepted only when every `drive_session` value is identical;
+    // conflicting duplicates are an ambiguous credential and are refused.
     let mut values = headers
-        .get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .into_iter()
+        .get_all("cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|c| c.trim().strip_prefix("drive_session="));
     let first = values.next();
-    if values.next().is_some() {
+    if values.any(|value| value != first.unwrap_or_default()) {
         return Err(Error::auth());
     }
     Ok(first)
 }
+/// Constant-time comparison of two hex strings (decoded first), without extra dependencies.
+fn ct_eq_hex(a: &str, b: &str) -> bool {
+    let (Ok(a), Ok(b)) = (hex::decode(a), hex::decode(b)) else {
+        return false;
+    };
+    let mut diff = (a.len() ^ b.len()) as u32;
+    for i in 0..a.len().max(b.len()) {
+        diff |= (a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0)) as u32;
+    }
+    diff == 0
+}
+/// The real TCP peer of a tunneled request, kept beside the `Cf-Connecting-Ip` address the
+/// security middleware installs as `ConnectInfo` for public requests (for login logging).
+#[derive(Clone, Copy, Debug)]
+pub struct RealPeer(pub std::net::IpAddr);
 fn csrf_for(raw: &str) -> String {
     hash(&format!("SantolvDrive CSRF v1:{raw}"))
 }
@@ -64,10 +78,73 @@ pub fn username(value: &str) -> Result<String> {
     Ok(v)
 }
 pub fn validate_password(p: &str) -> Result<()> {
-    if !(12..=1024).contains(&p.len()) {
-        return Err(Error::bad("password_length_12_to_1024_bytes"));
+    validate_password_inner(None, p)
+}
+/// Password policy for a named account: at least 12 characters and 12..=1024 bytes, never
+/// the username itself (case-insensitive) and never one repeated character.
+pub fn validate_password_for(username: &str, p: &str) -> Result<()> {
+    validate_password_inner(Some(username), p)
+}
+fn validate_password_inner(username: Option<&str>, p: &str) -> Result<()> {
+    let bad = || Error::bad("password_length_12_to_1024_bytes");
+    if p.chars().count() < 12 || !(12..=1024).contains(&p.len()) {
+        return Err(bad());
+    }
+    if let Some(username) = username {
+        let username = username.trim().to_lowercase();
+        if !username.is_empty() && p.to_lowercase() == username {
+            return Err(bad());
+        }
+    }
+    let mut chars = p.chars();
+    if let Some(first) = chars.next()
+        && chars.all(|c| c == first)
+    {
+        return Err(bad());
     }
     Ok(())
+}
+/// The single Argon2id configuration used for every hash, verification and dummy operation.
+fn argon2() -> Argon2<'static> {
+    let params = Params::new(19_456, 2, 1, Some(32)).expect("fixed Argon2id parameters");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+fn hash_password_blocking(password: &str) -> Option<String> {
+    argon2()
+        .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+        .map(|p| p.to_string())
+        .ok()
+}
+/// Exactly one Argon2 operation per attempt: a malformed or missing stored PHC runs a dummy
+/// hash (fresh `OsRng` salt) and returns false instead of short-circuiting the timing.
+fn verify_or_dummy(password: &str, stored: Option<&str>) -> bool {
+    match stored.and_then(|s| PasswordHash::new(s).ok()) {
+        Some(h) => argon2().verify_password(password.as_bytes(), &h).is_ok(),
+        None => {
+            let _ = hash_password_blocking(password);
+            false
+        }
+    }
+}
+/// Whether a PHC string is not Argon2id or sits below the current parameter floor
+/// (`m=19456,t=2,p=1`), so a successful login should transparently rehash it.
+fn phc_params_below_floor(phc: &str) -> bool {
+    if !phc.starts_with("$argon2id$") {
+        return true;
+    }
+    let Some(params) = phc.split('$').find(|s| s.starts_with("m=")) else {
+        return true;
+    };
+    let (mut m, mut t, mut p) = (0u32, 0u32, 0u32);
+    for kv in params.split(',') {
+        match kv.split_once('=') {
+            Some(("m", v)) => m = v.parse().unwrap_or(0),
+            Some(("t", v)) => t = v.parse().unwrap_or(0),
+            Some(("p", v)) => p = v.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    m < 19_456 || t < 2 || p < 1
 }
 pub async fn password_hash(s: &App, password: String) -> Result<String> {
     validate_password(&password)?;
@@ -78,10 +155,7 @@ pub async fn password_hash(s: &App, password: String) -> Result<String> {
         .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "password_capacity"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        Argon2::default()
-            .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
-            .map(|p| p.to_string())
-            .map_err(|_| Error::unavailable())
+        hash_password_blocking(&password).ok_or_else(Error::unavailable)
     })
     .await
     .map_err(|_| Error::unavailable())?
@@ -127,7 +201,7 @@ impl FromRequestParts<App> for Principal {
                 .get("x-csrf-token")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            if csrf.len() != 64 || hash(csrf) != r.get::<String, _>("csrf_hash") {
+            if csrf.len() != 64 || !ct_eq_hex(&hash(csrf), &r.get::<String, _>("csrf_hash")) {
                 return Err(Error(StatusCode::FORBIDDEN, "csrf_required"));
             }
         }
@@ -209,6 +283,19 @@ fn site(
     let client = single("cf-connecting-ip")
         .and_then(|ip| ip.trim().parse::<std::net::IpAddr>().ok())
         .ok_or("proxy_not_configured")?;
+    // The tunnel only ever reports a real public visitor address; anything non-global
+    // (loopback, private, link-local, multicast, unspecified, reserved or documentation)
+    // means the header was forged on the way in.
+    if !crate::web::is_global_ip(client) {
+        return Err("proxy_not_configured");
+    }
+    if headers.contains_key("x-forwarded-for") {
+        let forwarded =
+            single("x-forwarded-for").and_then(|ip| ip.trim().parse::<std::net::IpAddr>().ok());
+        if forwarded != Some(client) {
+            return Err("proxy_not_configured");
+        }
+    }
     Ok((
         crate::web::Site {
             origin: format!("https://{host}"),
@@ -228,6 +315,35 @@ const PROXY_HEADERS: [&str; 7] = [
     "cf-visitor",
 ];
 
+/// Security headers applied to every response, including the middleware's early refusals.
+fn apply_security_headers(mut response: Response, secure: bool, public: bool) -> Response {
+    for (k, v) in [
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        response.headers_mut().insert(k, v.parse().unwrap());
+    }
+    response
+        .headers_mut()
+        .entry("cache-control")
+        .or_insert("no-store".parse().unwrap());
+    response
+        .headers_mut()
+        .entry("content-security-policy")
+        .or_insert(
+            "default-src 'none'; frame-ancestors 'none'"
+                .parse()
+                .unwrap(),
+        );
+    if secure || public {
+        response.headers_mut().insert(
+            "strict-transport-security",
+            "max-age=31536000".parse().unwrap(),
+        );
+    }
+    response
+}
+
 pub async fn security(
     State(s): State<App>,
     mut req: axum::extract::Request,
@@ -235,15 +351,31 @@ pub async fn security(
 ) -> Response {
     let _permit = match s.requests.clone().try_acquire_owned() {
         Ok(p) => p,
-        Err(_) => return Error(StatusCode::TOO_MANY_REQUESTS, "request_capacity").into_response(),
+        Err(_) => {
+            return apply_security_headers(
+                Error(StatusCode::TOO_MANY_REQUESTS, "request_capacity").into_response(),
+                s.secure,
+                false,
+            );
+        }
     };
     let (site, client) = match site(&s, req.headers()) {
         Ok(found) => found,
-        Err(code) => return Error(StatusCode::FORBIDDEN, code).into_response(),
+        Err(code) => {
+            return apply_security_headers(
+                Error(StatusCode::FORBIDDEN, code).into_response(),
+                s.secure,
+                false,
+            );
+        }
     };
     // Opaque origins cannot identify a trusted page.
     if req.headers().get("origin").is_some_and(|v| v == "null") {
-        return Error(StatusCode::FORBIDDEN, "opaque_origin_disabled").into_response();
+        return apply_security_headers(
+            Error(StatusCode::FORBIDDEN, "opaque_origin_disabled").into_response(),
+            s.secure,
+            site.public,
+        );
     }
     // Pages, API and WebSocket share one origin: a browser request must come from it.
     if let Some(origin) = req.headers().get("origin")
@@ -251,7 +383,11 @@ pub async fn security(
             .to_str()
             .is_ok_and(|origin| origin.eq_ignore_ascii_case(&site.origin))
     {
-        return Error(StatusCode::FORBIDDEN, "origin_not_allowed").into_response();
+        return apply_security_headers(
+            Error(StatusCode::FORBIDDEN, "origin_not_allowed").into_response(),
+            s.secure,
+            site.public,
+        );
     }
     // A link from another site may open a page (top-level GET navigation, which carries no
     // SameSite=Strict cookie); every other cross-site request is refused.
@@ -273,9 +409,20 @@ pub async fn security(
             .get("sec-fetch-site")
             .is_some_and(|v| v == "cross-site")
     {
-        return Error(StatusCode::FORBIDDEN, "cross_site_denied").into_response();
+        return apply_security_headers(
+            Error(StatusCode::FORBIDDEN, "cross_site_denied").into_response(),
+            s.secure,
+            site.public,
+        );
     }
     if let Some(ip) = client {
+        let peer_ip = req
+            .extensions()
+            .get::<ConnectInfo<std::net::SocketAddr>>()
+            .map(|peer| peer.0.ip());
+        if let Some(peer_ip) = peer_ip {
+            req.extensions_mut().insert(RealPeer(peer_ip));
+        }
         req.extensions_mut()
             .insert(ConnectInfo(std::net::SocketAddr::new(ip, 0)));
     }
@@ -299,31 +446,7 @@ pub async fn security(
     {
         response = Error(response.status(), "invalid_request").into_response();
     }
-    for (k, v) in [
-        ("x-content-type-options", "nosniff"),
-        ("referrer-policy", "no-referrer"),
-    ] {
-        response.headers_mut().insert(k, v.parse().unwrap());
-    }
-    response
-        .headers_mut()
-        .entry("cache-control")
-        .or_insert("no-store".parse().unwrap());
-    response
-        .headers_mut()
-        .entry("content-security-policy")
-        .or_insert(
-            "default-src 'none'; frame-ancestors 'none'"
-                .parse()
-                .unwrap(),
-        );
-    if s.secure || public {
-        response.headers_mut().insert(
-            "strict-transport-security",
-            "max-age=31536000".parse().unwrap(),
-        );
-    }
-    response
+    apply_security_headers(response, s.secure, public)
 }
 pub(crate) fn valid_host(s: &App, host: &str) -> bool {
     let Ok(origin) = url::Url::parse(&s.origin) else {
@@ -359,6 +482,13 @@ pub async fn rate(s: &App, key: String, max: i32) -> Result<()> {
     }
     Ok(())
 }
+/// Record one failed login under a throttle key with progressive backoff capped at 60s
+/// (never a permanent lockout): 1s, 2s, 4s, … 60s.
+async fn record_login_failure(s: &App, key: &str) -> Result<()> {
+    sqlx::query("INSERT INTO login_failures(key,failures,next_attempt) VALUES($1,1,now()+interval '1 second') ON CONFLICT(key) DO UPDATE SET failures=CASE WHEN login_failures.updated_at<now()-interval '15 minutes' THEN 1 ELSE LEAST(login_failures.failures+1,100000) END,next_attempt=now()+LEAST(power(2,LEAST(login_failures.failures,6)),60)*interval '1 second',updated_at=now()")
+        .bind(key).execute(&s.db).await?;
+    Ok(())
+}
 #[derive(Deserialize)]
 pub struct Login {
     username: String,
@@ -372,11 +502,15 @@ pub async fn login(
     State(s): State<App>,
     ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
     axum::Extension(site): axum::Extension<crate::web::Site>,
+    peer: Option<axum::Extension<RealPeer>>,
     headers: HeaderMap,
     Json(c): Json<Login>,
 ) -> Result<Response> {
-    let username = c.username.trim().to_lowercase();
-    if username.is_empty() || username.len() > 254 || c.password.len() > 1024 {
+    // Malformed usernames are refused before any throttle row is written.
+    let Ok(username) = username(&c.username) else {
+        return Err(Error::auth());
+    };
+    if c.password.len() > 1024 {
         return Err(Error::auth());
     }
     if c.local_file {
@@ -384,11 +518,16 @@ pub async fn login(
     }
     let failure_key = format!("{}:{}", addr.ip(), hash(&username));
     let attempt_key = format!("login-pair:{failure_key}");
+    let account_key = format!("login-account:{}", hash(&username));
     rate(&s, attempt_key.clone(), 50).await?;
+    // The per-account budget exists from the first attempt, whether or not the user does.
+    sqlx::query("INSERT INTO login_failures(key,failures,next_attempt) VALUES($1,0,now()) ON CONFLICT(key) DO NOTHING")
+        .bind(&account_key).execute(&s.db).await?;
     let delayed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM login_failures WHERE key=$1 AND next_attempt>now())",
+        "SELECT EXISTS(SELECT 1 FROM login_failures WHERE key IN ($1,$2) AND next_attempt>now())",
     )
     .bind(&failure_key)
+    .bind(&account_key)
     .fetch_one(&s.db)
     .await?;
     if delayed {
@@ -408,28 +547,40 @@ pub async fn login(
         .clone()
         .try_acquire_owned()
         .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "password_capacity"))?;
+    let ph_for_verify = ph.clone();
+    let password_for_verify = c.password.clone();
     let verified = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if let Some(ph) = ph {
-            PasswordHash::new(&ph).ok().is_some_and(|h| {
-                Argon2::default()
-                    .verify_password(c.password.as_bytes(), &h)
-                    .is_ok()
-            })
-        } else {
-            let _ = Argon2::default()
-                .hash_password(c.password.as_bytes(), &SaltString::generate(&mut OsRng));
-            false
-        }
+        verify_or_dummy(&password_for_verify, ph_for_verify.as_deref())
     })
     .await
     .map_err(|_| Error::unavailable())?;
     if !verified {
-        sqlx::query("INSERT INTO login_failures(key,failures,next_attempt) VALUES($1,1,now()+interval '1 second') ON CONFLICT(key) DO UPDATE SET failures=CASE WHEN login_failures.updated_at<now()-interval '15 minutes' THEN 1 ELSE LEAST(login_failures.failures+1,5) END,next_attempt=now()+LEAST(power(2,LEAST(login_failures.failures,3)),8)*interval '1 second',updated_at=now()")
-            .bind(&failure_key).execute(&s.db).await?;
-        tracing::warn!(client_ip=%addr.ip(),"login rejected");
+        record_login_failure(&s, &failure_key).await?;
+        record_login_failure(&s, &account_key).await?;
+        tracing::warn!(client_ip=%addr.ip(), real_peer=?peer.as_ref().map(|axum::Extension(p)| p.0), "login rejected");
         return Err(Error::auth());
     }
+    // Transparent upgrade: a verified PHC below the parameter floor is rehashed now and
+    // stored best-effort after the session transaction commits (guarded by the old hash).
+    let stored_hash = ph.unwrap_or_default();
+    let rehash: Option<String> = if phc_params_below_floor(&stored_hash) {
+        match s.hashes.clone().try_acquire_owned() {
+            Ok(permit) => {
+                let password = c.password.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    hash_password_blocking(&password)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     let row = row.ok_or_else(Error::auth)?;
     let id: Uuid = row.get("id");
     let mut tx = s.db.begin().await?;
@@ -452,6 +603,10 @@ pub async fn login(
         .bind(&failure_key)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM login_failures WHERE key=$1")
+        .bind(&account_key)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM rate_limits WHERE key=$1")
         .bind(attempt_key)
         .execute(&mut *tx)
@@ -466,6 +621,14 @@ pub async fn login(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if let Some(new_hash) = &rehash {
+        let _ = sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2 AND password_hash=$3")
+            .bind(new_hash)
+            .bind(id)
+            .bind(&stored_hash)
+            .execute(&s.db)
+            .await;
+    }
     let mut body = json!({"account_type":kind,"must_change_password":current.get::<bool,_>("must_change_password"),"expires_in":expires});
     if token_mode {
         body["token"] = json!(raw);
@@ -539,7 +702,7 @@ pub async fn me(State(s): State<App>, u: Principal, headers: HeaderMap) -> Resul
     let mut body = json!({"id":u.id,"username":username,"display_name":display_name,"avatar_color":avatar_color,"account_type":u.account_type,"must_change_password":u.must_change_password,"expires_at":session.get::<i64,_>("expires_at")});
     if let Some(raw) = cookie_session(&headers)? {
         let csrf = csrf_for(raw);
-        if hash(&csrf) != session.get::<String, _>("csrf_hash") {
+        if !ct_eq_hex(&hash(&csrf), &session.get::<String, _>("csrf_hash")) {
             return Err(Error::auth());
         }
         // The cookie stays HttpOnly. This non-authenticating token restores CSRF protection after reload.
@@ -589,19 +752,30 @@ pub struct PasswordChange {
 }
 pub async fn change_password(
     State(s): State<App>,
+    axum::Extension(site): axum::Extension<crate::web::Site>,
     u: Principal,
     Json(c): Json<PasswordChange>,
-) -> Result<StatusCode> {
+) -> Result<Response> {
     rate(&s, format!("change-password:{}", u.id), 10).await?;
     if c.current_password.len() > 1024 || c.current_password == c.new_password {
         return Err(Error::bad("invalid_password_change"));
     }
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
+        .bind(u.id)
+        .fetch_one(&s.db)
+        .await?;
+    validate_password_for(&username, &c.new_password)?;
     let new = password_hash(&s, c.new_password).await?;
     let mut tx = s.db.begin().await?;
-    let old: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE")
-        .bind(u.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let old_row =
+        sqlx::query("SELECT password_hash,disabled,account_type FROM users WHERE id=$1 FOR UPDATE")
+            .bind(u.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if old_row.get::<bool, _>("disabled") || old_row.get::<String, _>("account_type") != "user" {
+        return Err(Error::auth());
+    }
+    let old: String = old_row.get("password_hash");
     let permit = s
         .hashes
         .clone()
@@ -609,11 +783,7 @@ pub async fn change_password(
         .map_err(|_| Error::unavailable())?;
     let valid = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        PasswordHash::new(&old).ok().is_some_and(|h| {
-            Argon2::default()
-                .verify_password(c.current_password.as_bytes(), &h)
-                .is_ok()
-        })
+        verify_or_dummy(&c.current_password, Some(&old))
     })
     .await
     .map_err(|_| Error::unavailable())?;
@@ -630,10 +800,71 @@ pub async fn change_password(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    // Every session was revoked above; expire the browser cookies exactly like logout.
+    let secure = s.secure || site.public;
+    let mut r = StatusCode::NO_CONTENT.into_response();
+    r.headers_mut().insert(
+        "set-cookie",
+        format!(
+            "drive_session=; Path=/api/v1; HttpOnly; SameSite=Strict; Max-Age=0{}",
+            if secure { "; Secure" } else { "" }
+        )
+        .parse()
+        .unwrap(),
+    );
+    r.headers_mut().append(
+        "set-cookie",
+        format!(
+            "drive_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
+            if secure { "; Secure" } else { "" }
+        )
+        .parse()
+        .unwrap(),
+    );
+    Ok(r)
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn password_policy_requires_twelve_characters_and_rejects_trivial_secrets() {
+        assert!(super::validate_password("áéíóúabcdefg").is_ok());
+        // 13 bytes but only 8 characters.
+        assert!(super::validate_password("áéíóúabc").is_err());
+        assert!(super::validate_password("shortpassword").is_ok());
+        assert!(super::validate_password("aaaaaaaaaaaa").is_err());
+        assert!(super::validate_password(&"a".repeat(1025)).is_err());
+        assert!(super::validate_password_for("longusername1", "LONGUSERNAME1").is_err());
+        assert!(super::validate_password_for("longusername1", "a strong password").is_ok());
+    }
+
+    #[test]
+    fn argon2_floor_dummy_and_constant_time_compare() {
+        let phc = super::hash_password_blocking("correct horse battery staple").unwrap();
+        assert!(phc.contains("m=19456,t=2,p=1"), "{phc}");
+        assert!(!super::phc_params_below_floor(&phc));
+        assert!(super::phc_params_below_floor(
+            "$argon2id$v=19$m=4096,t=1,p=1$c2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ));
+        assert!(super::verify_or_dummy(
+            "correct horse battery staple",
+            Some(&phc)
+        ));
+        assert!(!super::verify_or_dummy("wrong horse", Some(&phc)));
+        // Malformed or missing PHC still costs one Argon2 operation and returns false.
+        assert!(!super::verify_or_dummy(
+            "correct horse battery staple",
+            Some("not-a-phc")
+        ));
+        assert!(!super::verify_or_dummy(
+            "correct horse battery staple",
+            None
+        ));
+        assert!(super::ct_eq_hex(&"ab".repeat(32), &"ab".repeat(32)));
+        assert!(!super::ct_eq_hex(&"ab".repeat(32), &"ac".repeat(32)));
+        assert!(!super::ct_eq_hex("abcd", "abcdef"));
+        assert!(!super::ct_eq_hex("zz", "zz"));
+    }
+
     #[test]
     fn account_names() {
         assert_eq!(super::username(" Alice ").unwrap(), "alice");

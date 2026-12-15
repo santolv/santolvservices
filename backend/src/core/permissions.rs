@@ -7,11 +7,22 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
     #[cfg(windows)]
-    windows_acl(path)?;
+    windows_acl(path, "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)")?;
+    Ok(())
+}
+/// Restrict a single file to its owner (and SYSTEM on Windows), mirroring `private_directory`.
+pub fn private_file(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(windows)]
+    windows_acl(path, "D:P(A;;FA;;;OW)(A;;FA;;;SY)")?;
     Ok(())
 }
 #[cfg(windows)]
-fn windows_acl(path: &Path) -> io::Result<()> {
+fn windows_acl(path: &Path, sddl: &str) -> io::Result<()> {
     use std::{os::windows::ffi::OsStrExt, ptr};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -25,9 +36,7 @@ fn windows_acl(path: &Path) -> io::Result<()> {
         },
     };
     // Owner Rights grants access to the actual owner; SYSTEM permits OS-managed execution.
-    let sddl = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)\0"
-        .encode_utf16()
-        .collect::<Vec<_>>();
+    let sddl = format!("{sddl}\0").encode_utf16().collect::<Vec<_>>();
     let native_path = std::fs::canonicalize(path)?;
     let path = native_path
         .as_os_str()

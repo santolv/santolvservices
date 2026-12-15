@@ -80,6 +80,7 @@ async fn user_id(s: &App, username: &str) -> Result<Uuid> {
 }
 pub async fn bootstrap(s: &App, c: Credentials) -> Result<Uuid> {
     let username = auth::username(&c.username)?;
+    auth::validate_password_for(&username, &c.password)?;
     let ph = auth::password_hash(s, c.password).await?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('bootstrap-admin',0))")
@@ -106,6 +107,7 @@ pub async fn bootstrap(s: &App, c: Credentials) -> Result<Uuid> {
     Ok(id)
 }
 pub async fn local_reset(s: &App, c: Credentials) -> Result<()> {
+    auth::validate_password_for(c.username.trim(), &c.password)?;
     let ph = auth::password_hash(s, c.password).await?;
     let mut tx = s.db.begin().await?;
     let id: Uuid = sqlx::query_scalar(
@@ -157,6 +159,7 @@ pub async fn list(s: &App, after: Option<Uuid>) -> Result<Value> {
 pub async fn create(s: &App, actor: Uuid, c: Credentials) -> Result<Value> {
     auth::rate(s, format!("create-user:{actor}"), 100).await?;
     let username = auth::username(&c.username)?;
+    auth::validate_password_for(&username, &c.password)?;
     let ph = auth::password_hash(s, c.password).await?;
     let mut tx = s.db.begin().await?;
     let id = Uuid::new_v4();
@@ -221,6 +224,14 @@ pub async fn set_disabled(s: &App, actor: Uuid, id: Uuid, disabled: bool) -> Res
 }
 pub async fn reset_password(s: &App, actor: Uuid, id: Uuid, password: String) -> Result<()> {
     auth::rate(s, format!("reset-user:{actor}"), 100).await?;
+    let username: Option<String> = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&s.db)
+        .await?;
+    let Some(username) = username else {
+        return Err(Error::denied());
+    };
+    auth::validate_password_for(&username, &password)?;
     let ph = auth::password_hash(s, password).await?;
     let mut tx = s.db.begin().await?;
     let r=sqlx::query("UPDATE users SET password_hash=$1,must_change_password=true WHERE id=$2 AND account_type='user'").bind(ph).bind(id).execute(&mut *tx).await?;

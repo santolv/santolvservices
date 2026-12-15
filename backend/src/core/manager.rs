@@ -45,8 +45,13 @@ impl Service {
             .clone()
             .options([("search_path", format!("{},public", self.schema))]);
         let mut app = core.clone();
+        // Bounded connection budget, declared: the core pool allows 14 connections
+        // (plus a 2-connection journal pool). Each non-public service builds two Apps
+        // (routes and worker) with a pool of 3 here and a 2-connection journal pool;
+        // with 7 non-public services the worst case is 14 + 2 + 7*(3+3+2+2) = 86
+        // PostgreSQL connections. Public services reuse the core pools untouched.
         app.db = PgPoolOptions::new()
-            .max_connections(10)
+            .max_connections(3)
             .acquire_timeout(std::time::Duration::from_secs(5))
             .after_connect(|connection, _| {
                 Box::pin(async move {
@@ -265,7 +270,11 @@ pub fn routes(core: &App) -> Router {
 type Dispatch = (App, Vec<Registered>);
 
 async fn dispatch(State((core, services)): State<Dispatch>, request: Request) -> Result<Response> {
-    let mut path = request.uri().path().split('/').skip(1);
+    let (mut parts, body) = request.into_parts();
+    // Authenticate before routing: unknown paths get the same uniform 401 as known ones,
+    // so the dispatcher never leaks which file-store patterns exist.
+    let user = User::from_request_parts(&mut parts, &core).await?;
+    let mut path = parts.uri.path().split('/').skip(1);
     if path.next() != Some("api") || path.next() != Some("v1") {
         return Err(Error::denied());
     }
@@ -280,11 +289,9 @@ async fn dispatch(State((core, services)): State<Dispatch>, request: Request) ->
         ) => "nodes",
         (Some("spaces"), Some(_), Some("nodes"), None) => "spaces",
         (Some("uploads"), Some(_), None | Some("content" | "complete"), None) => "uploads",
-        (Some("uploads"), None, None, None) if request.method() == Method::POST => "spaces",
+        (Some("uploads"), None, None, None) if parts.method == Method::POST => "spaces",
         _ => return Err(Error::denied()),
     };
-    let (mut parts, body) = request.into_parts();
-    let user = User::from_request_parts(&mut parts, &core).await?;
     let (id, body) = if let Some(id) = id {
         (
             id.parse::<Uuid>().map_err(|_| Error::bad("invalid_id"))?,
@@ -298,10 +305,10 @@ async fn dispatch(State((core, services)): State<Dispatch>, request: Request) ->
             serde_json::from_slice(&bytes).map_err(|_| Error::bad("invalid_upload_request"))?;
         (create.space_id, Body::from(bytes))
     };
-    let lookup = match kind {
-        "nodes" => "SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1)",
-        "uploads" => "SELECT EXISTS(SELECT 1 FROM uploads WHERE id=$1)",
-        _ => "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=$1)",
+    let table = match kind {
+        "nodes" => "nodes",
+        "uploads" => "uploads",
+        _ => "spaces",
     };
     let installed: Vec<String> = sqlx::query_scalar("SELECT id FROM public.service_settings")
         .fetch_all(&core.db)
@@ -310,12 +317,49 @@ async fn dispatch(State((core, services)): State<Dispatch>, request: Request) ->
         if !installed.iter().any(|id| id == module.service.id) {
             continue;
         }
+        // Explicit per-service schema (never the connection search_path fallback): only a
+        // literal allowlisted schema may qualify the table name.
+        let lookup: &'static str = match (module.service.schema, table) {
+            ("public", "nodes") => "SELECT EXISTS(SELECT 1 FROM public.nodes WHERE id=$1)",
+            ("public", "uploads") => "SELECT EXISTS(SELECT 1 FROM public.uploads WHERE id=$1)",
+            ("public", "spaces") => "SELECT EXISTS(SELECT 1 FROM public.spaces WHERE id=$1)",
+            ("photos", "nodes") => "SELECT EXISTS(SELECT 1 FROM photos.nodes WHERE id=$1)",
+            ("photos", "uploads") => "SELECT EXISTS(SELECT 1 FROM photos.uploads WHERE id=$1)",
+            ("photos", "spaces") => "SELECT EXISTS(SELECT 1 FROM photos.spaces WHERE id=$1)",
+            ("calendar", "nodes") => "SELECT EXISTS(SELECT 1 FROM calendar.nodes WHERE id=$1)",
+            ("calendar", "uploads") => "SELECT EXISTS(SELECT 1 FROM calendar.uploads WHERE id=$1)",
+            ("calendar", "spaces") => "SELECT EXISTS(SELECT 1 FROM calendar.spaces WHERE id=$1)",
+            ("notes", "nodes") => "SELECT EXISTS(SELECT 1 FROM notes.nodes WHERE id=$1)",
+            ("notes", "uploads") => "SELECT EXISTS(SELECT 1 FROM notes.uploads WHERE id=$1)",
+            ("notes", "spaces") => "SELECT EXISTS(SELECT 1 FROM notes.spaces WHERE id=$1)",
+            ("notion", "nodes") => "SELECT EXISTS(SELECT 1 FROM notion.nodes WHERE id=$1)",
+            ("notion", "uploads") => "SELECT EXISTS(SELECT 1 FROM notion.uploads WHERE id=$1)",
+            ("notion", "spaces") => "SELECT EXISTS(SELECT 1 FROM notion.spaces WHERE id=$1)",
+            ("tasks", "nodes") => "SELECT EXISTS(SELECT 1 FROM tasks.nodes WHERE id=$1)",
+            ("tasks", "uploads") => "SELECT EXISTS(SELECT 1 FROM tasks.uploads WHERE id=$1)",
+            ("tasks", "spaces") => "SELECT EXISTS(SELECT 1 FROM tasks.spaces WHERE id=$1)",
+            ("contacts", "nodes") => "SELECT EXISTS(SELECT 1 FROM contacts.nodes WHERE id=$1)",
+            ("contacts", "uploads") => "SELECT EXISTS(SELECT 1 FROM contacts.uploads WHERE id=$1)",
+            ("contacts", "spaces") => "SELECT EXISTS(SELECT 1 FROM contacts.spaces WHERE id=$1)",
+            ("mail", "nodes") => "SELECT EXISTS(SELECT 1 FROM mail.nodes WHERE id=$1)",
+            ("mail", "uploads") => "SELECT EXISTS(SELECT 1 FROM mail.uploads WHERE id=$1)",
+            ("mail", "spaces") => "SELECT EXISTS(SELECT 1 FROM mail.spaces WHERE id=$1)",
+            _ => continue,
+        };
         if sqlx::query_scalar::<_, bool>(lookup)
             .bind(id)
-            .fetch_one(&module.app.db)
+            .fetch_one(&core.db)
             .await?
         {
-            require_access(&core.db, module.service.id, user.id).await?;
+            // A forbidden service is indistinguishable from a missing object (404);
+            // 503 survives only when the user may use the service but it is disabled.
+            match require_access(&core.db, module.service.id, user.id).await {
+                Ok(()) => {}
+                Err(error) if error.1 == "service_forbidden" => {
+                    return Err(Error::denied());
+                }
+                Err(error) => return Err(error),
+            }
             return Ok(module
                 .file_routes
                 .oneshot(Request::from_parts(parts, body))
@@ -375,10 +419,10 @@ async fn maintenance(s: &App) -> Result<()> {
     sqlx::query("DELETE FROM sessions WHERE expires_at<now()")
         .execute(&s.db)
         .await?;
-    sqlx::query("DELETE FROM rate_limits WHERE window_start<now()-interval '1 day'")
+    sqlx::query("DELETE FROM rate_limits WHERE window_start<now()-interval '15 minutes'")
         .execute(&s.db)
         .await?;
-    sqlx::query("DELETE FROM login_failures WHERE updated_at<now()-interval '1 day'")
+    sqlx::query("DELETE FROM login_failures WHERE updated_at<now()-interval '1 hour'")
         .execute(&s.db)
         .await?;
     sqlx::query("DELETE FROM idempotency WHERE created_at<now()-interval '7 days'")
@@ -388,14 +432,96 @@ async fn maintenance(s: &App) -> Result<()> {
     Ok(())
 }
 pub async fn run(core: App) {
-    let mut workers = tokio::task::JoinSet::new();
-    for service in modules::REGISTERED {
-        workers.spawn((service.worker)(service.app(&core), service.id));
+    use std::{collections::HashMap, time::Duration};
+    // Supervised workers: every termination (normal or panic) is logged and the service
+    // task is restarted with capped exponential backoff (5s -> 60s). Worker semantics
+    // are unchanged; a worker that ran at least a minute restarts at the initial backoff.
+    struct Supervised {
+        service: Service,
+        app: App,
+        backoff: Duration,
+        started: std::time::Instant,
     }
+    let mut workers: tokio::task::JoinSet<(&'static str, bool)> = tokio::task::JoinSet::new();
+    let mut running: HashMap<&'static str, Supervised> = HashMap::new();
+    let mut pending: Vec<(std::time::Instant, &'static str)> = Vec::new();
+    let spawn_worker = |workers: &mut tokio::task::JoinSet<(&'static str, bool)>,
+                        running: &mut HashMap<&'static str, Supervised>,
+                        id: &'static str| {
+        let entry = running.get_mut(id).expect("supervised service present");
+        entry.started = std::time::Instant::now();
+        let app = entry.app.clone();
+        let worker = entry.service.worker;
+        // catch_unwind keeps the service id available even when the worker panics.
+        workers.spawn(async move {
+            use futures_util::FutureExt;
+            let result = std::panic::AssertUnwindSafe((worker)(app, id))
+                .catch_unwind()
+                .await;
+            (id, result.is_err())
+        });
+    };
+    for service in modules::REGISTERED {
+        running.insert(
+            service.id,
+            Supervised {
+                service: *service,
+                app: service.app(&core),
+                backoff: Duration::from_secs(5),
+                started: std::time::Instant::now(),
+            },
+        );
+        spawn_worker(&mut workers, &mut running, service.id);
+    }
+    let mut last_maintenance = std::time::Instant::now() - Duration::from_secs(10);
     loop {
-        if let Err(error) = maintenance(&core).await {
-            tracing::error!(%error,"core maintenance failed");
+        if last_maintenance.elapsed() >= Duration::from_secs(10) {
+            last_maintenance = std::time::Instant::now();
+            if let Err(error) = maintenance(&core).await {
+                tracing::error!(%error,"core maintenance failed");
+            }
         }
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        let now = std::time::Instant::now();
+        let due: Vec<&'static str> = pending
+            .iter()
+            .filter(|(at, _)| *at <= now)
+            .map(|(_, id)| *id)
+            .collect();
+        pending.retain(|(at, _)| *at > now);
+        for id in due {
+            spawn_worker(&mut workers, &mut running, id);
+        }
+        let until_restart = pending
+            .iter()
+            .map(|(at, _)| at.saturating_duration_since(std::time::Instant::now()))
+            .min()
+            .unwrap_or(Duration::from_secs(10))
+            .min(Duration::from_secs(10));
+        tokio::select! {
+            joined = workers.join_next(), if !workers.is_empty() => {
+                match joined {
+                    Some(Ok((id, panicked))) => {
+                        if panicked {
+                            tracing::error!(service=%id, "service worker panicked; scheduling restart");
+                        } else {
+                            tracing::error!(service=%id, "service worker terminated; scheduling restart");
+                        }
+                        if let Some(entry) = running.get_mut(id) {
+                            if entry.started.elapsed() >= Duration::from_secs(60) {
+                                entry.backoff = Duration::from_secs(5);
+                            }
+                            let restart_at = std::time::Instant::now() + entry.backoff;
+                            entry.backoff = (entry.backoff * 2).min(Duration::from_secs(60));
+                            pending.push((restart_at, id));
+                        }
+                    }
+                    Some(Err(error)) => {
+                        tracing::error!(%error, "service worker task failed unexpectedly");
+                    }
+                    None => {}
+                }
+            }
+            _ = tokio::time::sleep(until_restart) => {}
+        }
     }
 }

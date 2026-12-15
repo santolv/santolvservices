@@ -57,8 +57,24 @@ pub async fn download(path: &Path, artifact: &Artifact) -> Result<()> {
         .parent()
         .ok_or("dependency requires parent directory")?;
     crate::permissions::private_directory(root)?;
+    // Pin the download to pre-validated global addresses (no proxy, no DNS rebinding
+    // between validation and connect): SNI and certificate verification still use the
+    // allowlisted host name.
+    let addresses: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host(("get.enterprisedb.com", 443))
+            .await?
+            .collect();
+    if addresses.is_empty()
+        || !addresses
+            .iter()
+            .all(|addr| crate::web::is_global_ip(addr.ip()))
+    {
+        return Err("untrusted dependency download address".into());
+    }
     let client = reqwest::Client::builder()
         .https_only(true)
+        .no_proxy()
+        .resolve_to_addrs("get.enterprisedb.com", &addresses)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
         .user_agent("SantolvDrive-installer/0.1")

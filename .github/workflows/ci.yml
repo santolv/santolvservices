@@ -30,6 +30,7 @@ jobs:
           sudo -u postgres createdb -O drive_test drive_test
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable at review
         with:
+          toolchain: 1.99.1
           components: rustfmt, clippy
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0; test tooling only
         with:

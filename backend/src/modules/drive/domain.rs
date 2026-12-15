@@ -271,7 +271,7 @@ async fn change_grant(s: App, u: User, id: Uuid, c: Grant, revoke: bool) -> Resu
     if user_id == Some(u.id) {
         return Err(Error::conflict("own_grant_protected"));
     }
-    if n.kind == "file" && owner != u.id {
+    if owner != u.id && has_foreign_owned(&mut tx, id, u.id).await? {
         let existing: Option<i16> = sqlx::query_scalar(
             "SELECT role FROM grants WHERE node_id=$1 AND user_id IS NOT DISTINCT FROM $2
              AND subject_space_id IS NOT DISTINCT FROM $3",
@@ -325,11 +325,35 @@ pub async fn revoke_grant(
     change_grant(s, u, id, c, true).await
 }
 async fn share_owner(tx: &mut Transaction<'_, Postgres>, n: &Node) -> Result<(Uuid, String)> {
+    // Aligned with file_store::access_role's file_owner rule: a file_owner is
+    // only recognised in an organization when they own the space or are a
+    // current member; otherwise the space owner is the effective owner.
     Ok(sqlx::query_as(
         "SELECT u.id,u.username FROM nodes n JOIN spaces s ON s.id=n.space_id
-         JOIN users u ON u.id=COALESCE(n.file_owner_id,s.owner_id) WHERE n.id=$1",
+         JOIN users u ON u.id=CASE WHEN n.file_owner_id IS NOT NULL AND (s.kind<>'organization'
+           OR n.file_owner_id=s.owner_id
+           OR EXISTS(SELECT 1 FROM members m WHERE m.space_id=s.id AND m.user_id=n.file_owner_id))
+           THEN n.file_owner_id ELSE s.owner_id END WHERE n.id=$1",
     )
     .bind(n.id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+async fn has_foreign_owned(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    actor: Uuid,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE subtree(id,depth) AS (
+           SELECT id,0 FROM nodes WHERE id=$1
+           UNION ALL SELECT n.id,t.depth+1 FROM nodes n JOIN subtree t ON n.parent_id=t.id WHERE t.depth<128
+         )
+         SELECT EXISTS(SELECT 1 FROM subtree t JOIN nodes n ON n.id=t.id JOIN spaces s ON s.id=n.space_id
+           WHERE COALESCE(n.file_owner_id,CASE WHEN n.kind='file' THEN s.owner_id END)<>$2)",
+    )
+    .bind(id)
+    .bind(actor)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -358,7 +382,7 @@ pub async fn grants(
     let mut tx = s.db.begin().await?;
     let n = access(&mut tx, id, u.id, 3, false).await?;
     let (owner, username) = share_owner(&mut tx, &n).await?;
-    let can_grant_manager = n.kind != "file" || owner == u.id;
+    let can_grant_manager = owner == u.id || !has_foreign_owned(&mut tx, id, u.id).await?;
     let v: Vec<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(g)||jsonb_build_object('username',u.username,'space_name',s.name,
              'manageable', CASE WHEN g.user_id IS NOT NULL

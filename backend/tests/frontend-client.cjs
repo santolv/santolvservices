@@ -102,7 +102,7 @@ assert(!html.includes('Destacados'));
   context.document.body.appendChild=()=>{};
   vm.runInContext("actions['download-selected']()",context);
   assert.equal(link.href,'/api/v1/nodes/file-1/content');
-  assert.equal(link.download,'Budget <2027>.pdf');
+  assert.equal(link.download,'Budget _2027_.pdf');
   assert(link.clicked&&link.removed);
   vm.runInContext("actions['new-menu']($('newBtn'))",context);
   assert.equal(element('new-menu').classList.contains('show'),true);

@@ -139,8 +139,8 @@ pub async fn library(
 ) -> Result<Json<Value>> {
     let mut items: Vec<Value>=sqlx::query_scalar(
         "WITH RECURSIVE library AS (
-          SELECT n.* FROM nodes n JOIN spaces s ON s.id=n.space_id WHERE s.owner_id=$1 AND s.service='photos' AND s.kind='personal' AND s.deleted_at IS NULL AND n.parent_id IS NULL
-          UNION ALL SELECT n.* FROM nodes n JOIN library p ON n.parent_id=p.id AND n.space_id=p.space_id WHERE p.trashed_at IS NULL
+          SELECT n.*,1 AS depth,ARRAY[n.id] AS path FROM nodes n JOIN spaces s ON s.id=n.space_id WHERE s.owner_id=$1 AND s.service='photos' AND s.kind='personal' AND s.deleted_at IS NULL AND n.parent_id IS NULL
+          UNION ALL SELECT n.*,p.depth+1,p.path||n.id FROM nodes n JOIN library p ON n.parent_id=p.id AND n.space_id=p.space_id WHERE p.trashed_at IS NULL AND p.depth<128 AND NOT n.id=ANY(p.path)
         ) SELECT jsonb_build_object('id',n.id,'name',n.name,'kind',n.kind,'album',n.parent_id,'revision',n.revision,'version',n.current_version,'deleted',n.trashed_at IS NOT NULL,'date',to_char(n.created_at AT TIME ZONE 'UTC','YYYY-MM-DD'),'favorite',COALESCE(m.favorite,false))
         FROM library n LEFT JOIN photo_metadata m ON m.node_id=n.id
         WHERE ($2::uuid IS NULL OR n.id>$2) AND ($3::uuid IS NULL OR n.id=$3) AND NOT EXISTS(SELECT 1 FROM purge_jobs p WHERE p.node_id=n.id)

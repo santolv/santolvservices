@@ -148,6 +148,10 @@
   // A save from the editor: the opened file itself (a new Drive version, revision-checked) or a
   // new file beside it (Save As, an export, or an untitled document).
   async function save({name, bytes, saveAs}) {
+    if (typeof name !== 'string' || name.length > 255) throw new Error('Nombre de archivo no válido.');
+    if (!bytes || typeof bytes.byteLength !== 'number' || bytes.byteLength > MAX_BYTES) {
+      throw new Error('El archivo supera el tamaño máximo que admite el editor.');
+    }
     const data = new Uint8Array(bytes);
     const replace = file && !saveAs && name === file.name;
     if (replace && (fileRole < 2 || (collab && !collab.readyToSave()))) return;

@@ -92,6 +92,23 @@ fn op_id(body: &[u8]) -> Result<(Uuid, &[u8]), ProtocolError> {
     Ok((id, rest))
 }
 
+/// Awareness state is only cursor/selection data: containers nested at most five levels and
+/// basic scalar leaves (string, number, boolean or null). Anything deeper is rejected.
+fn awareness_depth_ok(value: &serde_json::Value, depth: usize) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            depth <= 5 && map.values().all(|v| awareness_depth_ok(v, depth + 1))
+        }
+        serde_json::Value::Array(items) => {
+            depth <= 5 && items.iter().all(|v| awareness_depth_ok(v, depth + 1))
+        }
+        serde_json::Value::String(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Null => true,
+    }
+}
+
 /// Decode one client frame. The Yrs payloads are only length-checked here; the room decodes them.
 pub fn decode(frame: &[u8]) -> Result<ClientFrame, ProtocolError> {
     if frame.len() > MAX_FRAME {
@@ -129,7 +146,12 @@ pub fn decode(frame: &[u8]) -> Result<ClientFrame, ProtocolError> {
                 return Err(ProtocolError::TooLarge);
             }
             match serde_json::from_slice::<serde_json::Value>(body) {
-                Ok(serde_json::Value::Object(state)) => Ok(ClientFrame::Awareness(state)),
+                Ok(value @ serde_json::Value::Object(_)) if awareness_depth_ok(&value, 1) => {
+                    let serde_json::Value::Object(state) = value else {
+                        unreachable!()
+                    };
+                    Ok(ClientFrame::Awareness(state))
+                }
                 _ => Err(ProtocolError::InvalidAwareness),
             }
         }
@@ -246,6 +268,15 @@ mod tests {
             Err(ProtocolError::TooLarge)
         );
         assert_eq!(decode(&[0x04, 0]), Err(ProtocolError::Truncated));
+        // Awareness nesting is capped at five container levels.
+        assert!(matches!(
+            decode(b"\x03{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":1}}}}}"),
+            Ok(ClientFrame::Awareness(_))
+        ));
+        assert_eq!(
+            decode(b"\x03{\"a\":{\"b\":{\"c\":{\"d\":{\"e\":{\"f\":1}}}}}}"),
+            Err(ProtocolError::InvalidAwareness)
+        );
     }
 
     #[test]

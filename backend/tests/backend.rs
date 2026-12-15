@@ -2311,24 +2311,6 @@ async fn drive_file_creator_is_permanent_and_managers_have_limited_grants(pool: 
     );
     assert_eq!(
         h.json(
-            "DELETE",
-            &format!("{members}/{}", creator.id),
-            Some(&manager.token),
-            &[],
-            json!(null)
-        )
-        .await
-        .0,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        h.json("GET", &access, Some(&creator.token), &[], json!(null))
-            .await
-            .1["role"],
-        3
-    );
-    assert_eq!(
-        h.json(
             "POST",
             &revoke,
             Some(&creator.token),
@@ -2342,6 +2324,28 @@ async fn drive_file_creator_is_permanent_and_managers_have_limited_grants(pool: 
     for endpoint in [&access, &format!("{path}/content")] {
         assert_eq!(
             h.req("GET", endpoint, Some(&recipient.token), &[], Body::empty())
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        h.json(
+            "DELETE",
+            &format!("{members}/{}", creator.id),
+            Some(&manager.token),
+            &[],
+            json!(null)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    // In an organization space, file ownership alone no longer grants access once the
+    // creator is no longer a member (and is not the space owner): now 404.
+    for endpoint in [&access, &format!("{path}/content")] {
+        assert_eq!(
+            h.req("GET", endpoint, Some(&creator.token), &[], Body::empty())
                 .await
                 .0,
             StatusCode::NOT_FOUND
@@ -5868,4 +5872,176 @@ async fn drive_selection_archive_preserves_paths_and_requires_each_permission(po
         .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[sqlx::test]
+async fn folder_move_with_elevation_is_forbidden(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let owner = h.account("folder-move-owner").await;
+    let recipient = h.account("folder-move-recipient").await;
+    let source = h.folder(&owner, None, "Origen", "folder-move-source").await;
+    let destination = h
+        .folder(&owner, None, "Destino", "folder-move-destination")
+        .await;
+    for (node, role) in [(source, 2), (destination, 3)] {
+        assert_eq!(
+            h.json(
+                "PUT",
+                &format!("/api/v1/nodes/{node}/grants"),
+                Some(&owner.token),
+                &[],
+                json!({"user_id": recipient.id, "role": role})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let (status, v) = h
+        .json(
+            "PATCH",
+            &format!("/api/v1/nodes/{source}"),
+            Some(&recipient.token),
+            &[
+                ("idempotency-key", "folder-move-elevates"),
+                ("if-match", "\"1\""),
+            ],
+            json!({"parent_id": destination}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(v["error"]["code"], "move_elevates_access");
+}
+
+#[sqlx::test]
+async fn folder_depth_over_128_is_rejected(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let owner = h.account("depth-owner").await;
+    let mut parent: Option<Uuid> = None;
+    let mut chain = Vec::new();
+    for i in 0..128 {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO nodes(id,space_id,parent_id,name,kind) VALUES($1,$2,$3,$4,'folder')",
+        )
+        .bind(id)
+        .bind(owner.space)
+        .bind(parent)
+        .bind(format!("d{i}"))
+        .execute(&h.app.db)
+        .await
+        .unwrap();
+        parent = Some(id);
+        chain.push(id);
+    }
+    let deepest = *chain.last().unwrap();
+    let (status, v) = h
+        .json(
+            "POST",
+            &format!("/api/v1/spaces/{}/nodes", owner.space),
+            Some(&owner.token),
+            &[("idempotency-key", "too-deep")],
+            json!({"name":"too deep","parent_id":deepest}),
+        )
+        .await;
+    assert_eq!(v["error"]["code"], "tree_too_deep", "{status} {v}");
+    // Moving a two-level subtree under the deepest folder also exceeds the limit.
+    let subtree = h.folder(&owner, None, "subtree", "depth-subtree").await;
+    h.folder(&owner, Some(subtree), "child", "depth-subtree-child")
+        .await;
+    let (status, v) = h
+        .json(
+            "PATCH",
+            &format!("/api/v1/nodes/{subtree}"),
+            Some(&owner.token),
+            &[("idempotency-key", "move-too-deep"), ("if-match", "\"1\"")],
+            json!({"parent_id": deepest}),
+        )
+        .await;
+    assert_eq!(v["error"]["code"], "tree_too_deep", "{status} {v}");
+    // Depth 126 plus height 2 fits exactly.
+    let (status, v) = h
+        .json(
+            "PATCH",
+            &format!("/api/v1/nodes/{subtree}"),
+            Some(&owner.token),
+            &[("idempotency-key", "move-just-fits"), ("if-match", "\"1\"")],
+            json!({"parent_id": chain[125]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+}
+
+#[sqlx::test]
+async fn replay_after_revocation_returns_not_found(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let owner = h.account("replay-owner").await;
+    let recipient = h.account("replay-recipient").await;
+    let folder = h
+        .folder(&owner, None, "Reproducible", "replay-folder")
+        .await;
+    assert_eq!(
+        h.json(
+            "PUT",
+            &format!("/api/v1/nodes/{folder}/grants"),
+            Some(&owner.token),
+            &[],
+            json!({"user_id": recipient.id, "role": 2})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let headers = [("idempotency-key", "rename-replay"), ("if-match", "\"1\"")];
+    let (status, v) = h
+        .json(
+            "PATCH",
+            &format!("/api/v1/nodes/{folder}"),
+            Some(&recipient.token),
+            &headers,
+            json!({"name":"Renombrada"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(
+        h.json(
+            "POST",
+            &format!("/api/v1/nodes/{folder}/grants/revoke"),
+            Some(&owner.token),
+            &[],
+            json!({"user_id": recipient.id})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    // The exact replay must re-authorize against the current grants, not replay blindly.
+    let (status, _) = h
+        .json(
+            "PATCH",
+            &format!("/api/v1/nodes/{folder}"),
+            Some(&recipient.token),
+            &headers,
+            json!({"name":"Renombrada"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn windows_folded_names_collide(pool: PgPool) {
+    let h = Harness::new(pool).await;
+    let owner = h.account("fold-owner").await;
+    h.folder(&owner, None, "\u{17f}ecret", "fold-first").await;
+    let (status, v) = h
+        .json(
+            "POST",
+            &format!("/api/v1/spaces/{}/nodes", owner.space),
+            Some(&owner.token),
+            &[("idempotency-key", "fold-second")],
+            json!({"name":"SECRET"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["error"]["code"], "name_already_exists");
 }

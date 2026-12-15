@@ -9,7 +9,7 @@
 //   changes made meanwhile are fetched with the client's state vector (`Hello`/`Sync`).
 // - The first editor of a document seeds it from the Drive file; the server accepts one seed only,
 //   so two people opening a new document at once never duplicate its content.
-// - Autosave: one connected editor (the one with the lowest connection id) writes the Drive file a
+// - Autosave: one connected editor (the server-stamped room leader) writes the Drive file a
 //   few seconds after changes stop, so the file follows the shared document.
 // - Presence: where this user is (the editor's own terms, `<app>:collab-presence`) goes to the
 //   others only when it changes, at most every PRESENCE_MS; the server stamps it with the user's
@@ -77,8 +77,16 @@
       presenceSent = Date.now();
       send(frame(0x03, new TextEncoder().encode(presence)));
     };
-    // The lowest connection id among the editors present writes the file.
-    const leader = () => role >= 2 && [connection, ...[...members].filter(([, member]) => member.editable).map(([id]) => id)].sort()[0] === connection;
+    // The server stamps `leader` on the first editor connection in the room (see the
+    // presence frames): that editor writes the file. While no flagged editor is present in
+    // this client's view (its own presence is never echoed back), an editor with no other
+    // editable peer present is the leader.
+    const leader = () => {
+      if (role < 2) return false;
+      const flagged = [...members].find(([, member]) => member.leader);
+      if (flagged) return flagged[0] === connection;
+      return ![...members].some(([id, member]) => id !== connection && member.editable);
+    };
     const scheduleSave = () => {
       clearTimeout(saveTimer);
       if (needsSave && synced && leader() && !queue.length && !closed && !writing && awaiting !== 'replace') {
@@ -188,7 +196,7 @@
             if (who.left) { members.delete(id); scheduleSave(); }
             else {
               const known = members.get(id);
-              members.set(id, {user: String(who.user || ''), name: String(who.name || ''), color: String(who.color || ''), state: who.state ?? null, editable: who.editable === true});
+              members.set(id, {user: String(who.user || ''), name: String(who.name || ''), color: String(who.color || ''), state: who.state ?? null, editable: who.editable === true, leader: who.leader === true});
               if (!known || known.editable !== who.editable) scheduleSave();
               // Answer a newcomer once, so it learns this editor is here too, and where.
               if (!known) sendPresence();

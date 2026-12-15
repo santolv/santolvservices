@@ -39,6 +39,21 @@ pub fn name(n: &str) -> Result<String> {
     }
     Ok(n)
 }
+/// Windows case folding for name uniqueness: lowercase, plus the characters whose simple
+/// uppercase mapping makes Windows treat them as the same name (long s, dotless i, the Kelvin
+/// sign and every Greek sigma variant, which all fold through sigma to `s` here).
+pub fn windows_fold(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|c| match c {
+            '\u{17f}' => "s".chars().collect::<Vec<_>>(),
+            '\u{131}' => "i".chars().collect::<Vec<_>>(),
+            '\u{212a}' => "k".chars().collect::<Vec<_>>(),
+            '\u{03a3}' | '\u{03c2}' | '\u{03c3}' => "s".chars().collect::<Vec<_>>(),
+            _ => c.to_lowercase().collect(),
+        })
+        .collect()
+}
 pub async fn name_available(
     tx: &mut Transaction<'_, Postgres>,
     space: Uuid,
@@ -51,6 +66,52 @@ pub async fn name_available(
         .bind(space).bind(parent).bind(name).bind(node).bind(upload).fetch_one(&mut **tx).await?;
     if occupied {
         return Err(Error::conflict("name_already_exists"));
+    }
+    // SQL lower() above stays as the first filter; then compare with the Windows fold against
+    // every live sibling and every pending upload under the same parent.
+    let folded = windows_fold(name);
+    let siblings: Vec<String> = sqlx::query_scalar("SELECT name FROM nodes WHERE space_id=$1 AND COALESCE(parent_id,'00000000-0000-0000-0000-000000000000'::uuid)=COALESCE($2,'00000000-0000-0000-0000-000000000000'::uuid) AND trashed_at IS NULL AND ($3::uuid IS NULL OR id<>$3)")
+        .bind(space).bind(parent).bind(node).fetch_all(&mut **tx).await?;
+    let pending: Vec<String> = sqlx::query_scalar("SELECT name FROM uploads WHERE space_id=$1 AND parent_id IS NOT DISTINCT FROM $2 AND node_id IS NULL AND state='pending' AND expires_at>now() AND ($3::uuid IS NULL OR id<>$3)")
+        .bind(space).bind(parent).bind(upload).fetch_all(&mut **tx).await?;
+    if siblings
+        .iter()
+        .chain(pending.iter())
+        .any(|sibling| windows_fold(sibling) == folded)
+    {
+        return Err(Error::conflict("name_already_exists"));
+    }
+    Ok(())
+}
+/// Reject creating or moving a subtree that would exceed 128 levels: the destination's own
+/// depth (ancestors, inclusive) plus the height of the subtree being placed there.
+pub async fn ensure_tree_depth(
+    tx: &mut Transaction<'_, Postgres>,
+    parent: Option<Uuid>,
+    node: Option<Uuid>,
+) -> Result<()> {
+    let destination: i64 = if let Some(parent) = parent {
+        sqlx::query_scalar(
+            "WITH RECURSIVE a AS (SELECT id,parent_id FROM nodes WHERE id=$1 UNION ALL SELECT n.id,n.parent_id FROM nodes n JOIN a ON n.id=a.parent_id) SELECT count(*)::bigint FROM a",
+        )
+        .bind(parent)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        0
+    };
+    let height: i64 = if let Some(node) = node {
+        sqlx::query_scalar(
+            "WITH RECURSIVE t AS (SELECT id,0::bigint AS depth FROM nodes WHERE id=$1 UNION ALL SELECT n.id,t.depth+1 FROM nodes n JOIN t ON n.parent_id=t.id WHERE t.depth<1000) SELECT COALESCE(max(depth),0)+1 FROM t",
+        )
+        .bind(node)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        1
+    };
+    if destination + height > 128 {
+        return Err(Error::conflict("tree_too_deep"));
     }
     Ok(())
 }
@@ -127,6 +188,7 @@ pub async fn access_role(
         SELECT 1 FROM public.nodes f JOIN public.spaces s ON s.id=f.space_id
         WHERE f.id=$1 AND f.space_id=$2 AND f.kind='file'
         AND COALESCE(f.file_owner_id,s.owner_id)=$3
+        AND (s.kind<>'organization' OR s.owner_id=$3 OR EXISTS(SELECT 1 FROM members m WHERE m.space_id=s.id AND m.user_id=$3))
     ) THEN 3 ELSE 0 END)::smallint AS role")
         .bind(n.id).bind(n.space_id).bind(u).fetch_one(&mut **tx).await?;
     if !r.get::<bool, _>("active")
@@ -346,9 +408,33 @@ pub(crate) async fn list_children(
     kind: Option<&str>,
 ) -> Result<Value> {
     let mut tx = s.db.begin().await?;
+    let mut trash_filter = false;
     if q.trash {
-        if member_role(&mut tx, space, u.id).await? < 1 {
-            return Err(Error::denied());
+        trash_filter = member_role(&mut tx, space, u.id).await? < 1;
+        if let Some(parent) = q.parent {
+            let n = access(&mut tx, parent, u.id, 1, true).await?;
+            if n.space_id != space {
+                return Err(Error::denied());
+            }
+        } else if trash_filter {
+            // A grantee or file owner without membership may still list the trash: the space
+            // is accessible to them only if at least one trashed item grants them role >= 1.
+            let candidates: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM nodes WHERE space_id=$1 AND trashed_at IS NOT NULL ORDER BY id",
+            )
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut accessible = false;
+            for candidate in candidates {
+                if access(&mut tx, candidate, u.id, 1, true).await.is_ok() {
+                    accessible = true;
+                    break;
+                }
+            }
+            if !accessible {
+                return Err(Error::denied());
+            }
         }
     } else {
         folder(&mut tx, space, q.parent, u.id, 1).await?;
@@ -383,9 +469,17 @@ pub(crate) async fn list_children(
     } else {
         None
     };
-    Ok(
-        json!({"items":nodes.into_iter().take(limit as usize).collect::<Vec<_>>(),"next_cursor":next}),
-    )
+    let mut items = Vec::new();
+    for candidate in nodes.into_iter().take(limit as usize) {
+        if trash_filter {
+            // Per-row authorization in the trash: omit whatever this user may not see.
+            if access(&mut tx, candidate.id, u.id, 1, true).await.is_err() {
+                continue;
+            }
+        }
+        items.push(candidate);
+    }
+    Ok(json!({"items":items,"next_cursor":next}))
 }
 #[derive(Serialize, Deserialize)]
 pub struct FolderInput {
@@ -444,10 +538,13 @@ pub async fn create_folder(
     let mut tx = s.db.begin().await?;
     let (key, old) = replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
+        // A stored result is replayed only while the authorization it relied on still holds.
+        folder(&mut tx, space, c.parent_id, u.id, 2).await?;
         return Ok(Json(v));
     }
     lock(&mut tx, space).await?;
     folder(&mut tx, space, c.parent_id, u.id, 2).await?;
+    ensure_tree_depth(&mut tx, c.parent_id, None).await?;
     workspace_ready(&mut tx, space).await?;
     if let Some(replacement) = &c.overwrite {
         overwrite_target(&mut tx, u.id, space, c.parent_id, &name, replacement, None).await?;
@@ -504,6 +601,7 @@ pub async fn edit_node(
     let mut tx = s.db.begin().await?;
     let (key, old) = replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
+        access(&mut tx, id, u.id, 2, false).await?;
         return Ok(Json(v));
     }
     let n = node(&mut tx, id).await?;
@@ -518,7 +616,7 @@ pub async fn edit_node(
     };
     if target != n.parent_id {
         folder(&mut tx, n.space_id, target, u.id, 2).await?;
-        if n.kind == "file" && access_role(&mut tx, &n, u.id, 2, false).await? < 3 {
+        if access_role(&mut tx, &n, u.id, 2, false).await? < 3 {
             let destination_role = if let Some(parent) = target {
                 let folder = node(&mut tx, parent).await?;
                 access_role(&mut tx, &folder, u.id, 2, false).await?
@@ -533,6 +631,7 @@ pub async fn edit_node(
         if cycle {
             return Err(Error::conflict("folder_cycle"));
         }
+        ensure_tree_depth(&mut tx, target, Some(id)).await?;
     }
     let name = match c.name {
         Some(n) => name(&n)?,
@@ -579,6 +678,10 @@ async fn trash_action(
     let mut tx = s.db.begin().await?;
     let (key, old) = replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
+        let current = access(&mut tx, id, u.id, 2, true).await?;
+        if restore {
+            folder(&mut tx, current.space_id, current.parent_id, u.id, 2).await?;
+        }
         return Ok(Json(v));
     }
     let n = node(&mut tx, id).await?;
@@ -666,5 +769,14 @@ mod tests {
         );
         h.insert("if-match", "\"4\"".parse().unwrap());
         assert_eq!(revision(&h).unwrap(), 4);
+    }
+    #[test]
+    fn windows_fold_matches_windows_equivalences() {
+        assert_eq!(windows_fold("ſ"), "s");
+        assert_eq!(windows_fold("ı"), "i");
+        assert_eq!(windows_fold("\u{212a}"), "k");
+        assert_eq!(windows_fold("Σ"), windows_fold("ς"));
+        assert_eq!(windows_fold("ς"), windows_fold("σ"));
+        assert_eq!(windows_fold("Informeſ"), windows_fold("informes"));
     }
 }

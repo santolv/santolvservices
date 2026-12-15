@@ -1,7 +1,8 @@
 use crate::{App, error::Result, files, storage, uploads};
 use axum::http::StatusCode;
 use sqlx::Row;
-use std::time::Duration;
+use std::collections::HashSet;
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
 pub async fn run(s: App, service: &'static str) {
@@ -140,8 +141,30 @@ pub async fn tick(s: &App, cursor: &mut Uuid, cancelled_cursor: &mut Uuid) -> Re
     if cancelled.len() < 100 {
         *cancelled_cursor = Uuid::nil();
     }
-    for _ in 0..100 {
-        if !purge_leaf(s).await? {
+    // Walk a batch of the oldest purge roots: a blocked root is logged and skipped, never
+    // stopping the pass for the remaining roots.
+    let candidates: Vec<Uuid> =
+        sqlx::query_scalar("SELECT node_id FROM purge_jobs ORDER BY created_at,node_id LIMIT 20")
+            .fetch_all(&s.db)
+            .await?;
+    for round in 0..100 {
+        let mut progressed = false;
+        for root in &candidates {
+            match purge_leaf(s, *root).await {
+                Ok(true) => progressed = true,
+                Ok(false) => {
+                    if round == 0 {
+                        tracing::warn!(node=%root, "purge blocked; skipping to next root")
+                    }
+                }
+                Err(error) => {
+                    if round == 0 {
+                        tracing::warn!(node=%root, code=error.1, "purge failed; skipping to next root")
+                    }
+                }
+            }
+        }
+        if !progressed {
             break;
         }
     }
@@ -225,11 +248,12 @@ async fn finish_deleted_spaces(s: &App) -> Result<()> {
     }
     Ok(())
 }
-async fn purge_leaf(s: &App) -> Result<bool> {
+async fn purge_leaf(s: &App, root: Uuid) -> Result<bool> {
     let mut tx = s.db.begin().await?;
     let root: Option<Uuid> = sqlx::query_scalar(
-        "SELECT node_id FROM purge_jobs ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+        "SELECT node_id FROM purge_jobs WHERE node_id=$1 FOR UPDATE SKIP LOCKED",
     )
+    .bind(root)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(root) = root else { return Ok(false) };
@@ -316,6 +340,67 @@ async fn garbage_collect(s: &App) -> Result<()> {
                 .await?;
         }
         tx.commit().await?;
+    }
+    if let Err(error) = garbage_collect_temporal(s).await {
+        tracing::warn!(code = error.1, "temporal garbage collection deferred");
+    }
+    Ok(())
+}
+
+/// Conservative sweep of `.temporal/`: entries older than a day whose id (a node, upload or
+/// object id, optionally suffixed with `.contenido`) is referenced by no journal, pending
+/// upload or live version are removed. Anything referenced is always kept.
+async fn garbage_collect_temporal(s: &App) -> Result<()> {
+    let mut referenced: HashSet<String> = HashSet::new();
+    for query in [
+        "SELECT node_id FROM workspace_moves UNION SELECT node_id FROM workspace_publications UNION SELECT node_id FROM workspace_jobs",
+        "SELECT id FROM uploads WHERE state='pending'",
+        "SELECT object_id FROM versions",
+        "SELECT id FROM objects WHERE state='ready'",
+    ] {
+        let ids: Vec<Uuid> = sqlx::query_scalar(query).fetch_all(&s.db).await?;
+        referenced.extend(ids.iter().map(|id| id.to_string()));
+    }
+    let base = s.root.join(".temporal");
+    let Ok(mut kinds) = tokio::fs::read_dir(&base).await else {
+        return Ok(());
+    };
+    let cutoff = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    let mut removed = 0usize;
+    while let Some(kind) = kinds.next_entry().await? {
+        let Ok(mut entries) = tokio::fs::read_dir(kind.path()).await else {
+            continue;
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            if removed >= 500 {
+                return Ok(());
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let token = name.strip_suffix(".contenido").unwrap_or(&name);
+            if token.parse::<Uuid>().is_err() || referenced.contains(token) {
+                continue;
+            }
+            let Ok(info) = tokio::fs::symlink_metadata(entry.path()).await else {
+                continue;
+            };
+            let Ok(modified) = info.modified() else {
+                continue;
+            };
+            if modified >= cutoff {
+                continue;
+            }
+            if info.is_dir() && !storage::unsafe_link(&info) {
+                if let Err(error) = tokio::fs::remove_dir_all(entry.path()).await {
+                    tracing::warn!(path=%entry.path().display(), %error, "temporal stage not removed");
+                    continue;
+                }
+            } else if let Err(error) = storage::remove(&entry.path()).await {
+                tracing::warn!(path=%entry.path().display(), code=error.1, "temporal file not removed");
+                continue;
+            }
+            removed += 1;
+            tracing::info!(path=%entry.path().display(), "removed stale temporal entry");
+        }
     }
     Ok(())
 }

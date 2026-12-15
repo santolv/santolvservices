@@ -3,9 +3,17 @@
 //! so an acknowledged edit survives a crash. Compaction folds the log into a new snapshot in one
 //! transaction, so a reader never sees a snapshot without the updates it replaced, or the reverse.
 
-use crate::{App, error::Result};
+use crate::{
+    App,
+    error::{Error, Result},
+};
+use axum::http::StatusCode;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+/// Bounds checked before any payload is read back: count and total octet length of the log.
+const MAX_LOAD_UPDATES: i64 = 1_000_000;
+const MAX_LOAD_BYTES: i64 = 1024 * 1024 * 1024;
 
 /// What a room needs to rebuild its document after a restart.
 pub struct Stored {
@@ -21,18 +29,38 @@ pub async fn load(app: &App, node: Uuid) -> Result<Stored> {
             .fetch_optional(&app.db)
             .await?;
     let snapshot_seq = snapshot.as_ref().map_or(0, |(seq, _)| *seq);
-    let updates = sqlx::query_as(
-        "SELECT seq, payload FROM collaboration.updates WHERE node_id=$1 AND seq>$2 ORDER BY seq",
-    )
-    .bind(node)
-    .bind(snapshot_seq)
-    .fetch_all(&app.db)
-    .await?;
+    let updates = load_updates_from(app, node, snapshot_seq).await?;
     Ok(Stored {
         snapshot: snapshot.map(|(_, state)| state),
         snapshot_seq,
         updates,
     })
+}
+
+/// Updates after `after_seq`, after a count/sum pre-check so an oversized log is rejected
+/// before its payloads are read into memory.
+pub async fn load_updates_from(
+    app: &App,
+    node: Uuid,
+    after_seq: i64,
+) -> Result<Vec<(i64, Vec<u8>)>> {
+    let (count, bytes): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), COALESCE(sum(octet_length(payload)),0) FROM collaboration.updates WHERE node_id=$1 AND seq>$2",
+    )
+    .bind(node)
+    .bind(after_seq)
+    .fetch_one(&app.db)
+    .await?;
+    if count > MAX_LOAD_UPDATES || bytes > MAX_LOAD_BYTES {
+        return Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "document_too_large"));
+    }
+    Ok(sqlx::query_as(
+        "SELECT seq, payload FROM collaboration.updates WHERE node_id=$1 AND seq>$2 ORDER BY seq",
+    )
+    .bind(node)
+    .bind(after_seq)
+    .fetch_all(&app.db)
+    .await?)
 }
 
 /// One update waiting to be stored.
@@ -124,6 +152,16 @@ pub async fn append_batch(app: &App, node: Uuid, batch: &[Pending<'_>]) -> Resul
 /// Fold every update up to `seq` into `state` and drop them, atomically.
 pub async fn compact(app: &App, node: Uuid, seq: i64, state: &[u8]) -> Result<()> {
     let mut tx = app.db.begin().await?;
+    // Revalidate inside the transaction: a newer snapshot already stored wins, and this
+    // stale compaction must not delete the updates it carries.
+    let stored: Option<i64> =
+        sqlx::query_scalar("SELECT seq FROM collaboration.snapshots WHERE node_id=$1 FOR UPDATE")
+            .bind(node)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if stored.is_some_and(|stored| stored > seq) {
+        return Err(Error(StatusCode::CONFLICT, "stale_snapshot"));
+    }
     sqlx::query(
         "INSERT INTO collaboration.snapshots (node_id, seq, state) VALUES ($1,$2,$3)
          ON CONFLICT (node_id) DO UPDATE SET seq=excluded.seq, state=excluded.state, created_at=now()

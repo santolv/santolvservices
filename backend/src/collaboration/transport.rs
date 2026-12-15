@@ -25,6 +25,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 use uuid::Uuid;
@@ -75,6 +76,119 @@ impl Bucket {
         } else {
             false
         }
+    }
+    fn refund(&mut self, n: f64) {
+        self.tokens = (self.tokens + n).min(self.burst);
+    }
+}
+
+/// Which shared budget a frame draws from.
+#[derive(Clone, Copy)]
+enum BucketKind {
+    Updates,
+    Volume,
+    Presence,
+    Syncs,
+}
+
+struct UserBuckets {
+    updates: Bucket,
+    volume: Bucket,
+    presence: Bucket,
+    syncs: Bucket,
+}
+impl UserBuckets {
+    fn bucket(&mut self, kind: BucketKind) -> &mut Bucket {
+        match kind {
+            BucketKind::Updates => &mut self.updates,
+            BucketKind::Volume => &mut self.volume,
+            BucketKind::Presence => &mut self.presence,
+            BucketKind::Syncs => &mut self.syncs,
+        }
+    }
+}
+
+static USER_BUCKETS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<Uuid, Arc<std::sync::Mutex<UserBuckets>>>>,
+> = std::sync::OnceLock::new();
+
+fn user_buckets(user: Uuid) -> Arc<std::sync::Mutex<UserBuckets>> {
+    let buckets = USER_BUCKETS.get_or_init(|| std::sync::Mutex::new(Default::default()));
+    let mut map = buckets.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() > 10_000 {
+        map.retain(|_, shared| {
+            let shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.updates.tokens < shared.updates.burst
+                || shared.volume.tokens < shared.volume.burst
+        });
+    }
+    map.entry(user)
+        .or_insert_with(|| {
+            Arc::new(std::sync::Mutex::new(UserBuckets {
+                updates: Bucket::new(100.0, 300.0),
+                volume: Bucket::new(4.0 * 1024.0 * 1024.0, 64.0 * 1024.0 * 1024.0),
+                presence: Bucket::new(20.0, 40.0),
+                syncs: Bucket::new(1.0, 10.0),
+            }))
+        })
+        .clone()
+}
+
+/// Spend from the account-wide budget shared by all of the user's connections (in addition
+/// to the per-connection buckets).
+fn shared_take(user: Uuid, kind: BucketKind, amount: f64) -> bool {
+    let shared = user_buckets(user);
+    shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .bucket(kind)
+        .take_n(amount)
+}
+
+fn shared_refund(user: Uuid, kind: BucketKind, amount: f64) {
+    let shared = user_buckets(user);
+    shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .bucket(kind)
+        .refund(amount);
+}
+
+/// The connection's role, cached for RECHECK and invalidated by the ACL `changes` signal, so
+/// repeated (rejected) frames from a reader do not query the database each time.
+async fn cached_role(
+    app: &App,
+    node: Uuid,
+    user: Uuid,
+    session: &str,
+    cache: &mut Option<(Instant, Result<Role, &'static str>)>,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+) -> Result<Role, &'static str> {
+    if changes.has_changed().unwrap_or(true) {
+        *cache = None;
+    }
+    if let Some((at, outcome)) = cache
+        && at.elapsed() < RECHECK
+    {
+        return *outcome;
+    }
+    let outcome = current_role(app, node, user, session).await;
+    *cache = Some((Instant::now(), outcome));
+    changes.borrow_and_update();
+    outcome
+}
+
+/// Marks a connection as having one diff in flight until dropped (one sync at a time).
+struct SyncGuard(Arc<std::sync::atomic::AtomicBool>);
+impl SyncGuard {
+    fn claim(flag: &Arc<std::sync::atomic::AtomicBool>) -> Self {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self(flag.clone())
+    }
+}
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -181,6 +295,9 @@ async fn session(
     let connection = Uuid::new_v4();
     // Each person's colour in this document (not their account colour: two people may share one).
     peer.color = room.take_color(peer.user).to_owned();
+    if peer.role >= Role::Editor {
+        room.claim_leader(connection);
+    }
     let (mut sink, mut stream) = socket.split();
     let (outbox, mut queue) = mpsc::channel::<Bytes>(OUTBOX);
     // Recheck queued content if its authorization may have changed before delivery.
@@ -206,7 +323,36 @@ async fn session(
                     continue;
                 }
             }
-            if sink.send(Message::Binary(frame)).await.is_err() {
+            let protected = matches!(frame[0], 0x81 | 0x82 | 0x84 | 0x87);
+            let sent = if protected {
+                match tokio::time::timeout(
+                    Duration::from_secs(1),
+                    sink.send(Message::Binary(frame.clone())),
+                )
+                .await
+                {
+                    Ok(sent) => sent,
+                    Err(_) => {
+                        // Blocked over a second in the sink: authorization may have changed
+                        // while this frame sat queued. Revalidate before completing its
+                        // delivery (flush finishes the buffered frame only if still allowed).
+                        // Residual: a revocation racing a sub-second send is bounded only by
+                        // the recheck tick in the session loop.
+                        let _acl = permissions::ACL.read().await;
+                        writer_changes.borrow_and_update();
+                        if current_role(&writer_app, node, user, &writer_session)
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        sink.flush().await
+                    }
+                }
+            } else {
+                sink.send(Message::Binary(frame)).await
+            };
+            if sent.is_err() {
                 break;
             }
         }
@@ -225,6 +371,7 @@ async fn session(
     };
     let _acl = permissions::ACL.read().await;
     let mut changes = permissions::changes();
+    let mut role_cache: Option<(Instant, Result<Role, &'static str>)> = None;
     // Subscribe before the first diff so updates concurrent with Hello are not missed.
     let members = room.channel.subscribe();
     let welcome = match hello {
@@ -232,6 +379,10 @@ async fn session(
             match current_role(&app, node, peer.user, &peer.session).await {
                 Ok(role) => {
                     peer.role = role;
+                    role_cache = Some((Instant::now(), Ok(role)));
+                    if role >= Role::Editor {
+                        room.claim_leader(connection);
+                    }
                     room.diff(&state_vector).await
                 }
                 Err(reason) => Err(Error(StatusCode::FORBIDDEN, reason)),
@@ -281,6 +432,12 @@ async fn session(
     // Bytes of updates and seeds: 4 MiB/s, bursts up to a document's worth of pictures.
     let mut volume = Bucket::new(4.0 * 1024.0 * 1024.0, 64.0 * 1024.0 * 1024.0);
     let mut syncs = Bucket::new(1.0, 10.0);
+    let sync_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut sync_guard: Option<SyncGuard> = None;
+    // Orphan updates rejected on this connection (missing dependencies), bounded per
+    // connection by count and bytes; overflowing it closes only this connection.
+    let mut pending_orphans: u32 = 0;
+    let mut pending_orphan_bytes: usize = 0;
     let mut errors = 0u32;
     let mut last_seen = Instant::now();
     let mut recheck = tokio::time::interval(RECHECK);
@@ -289,7 +446,9 @@ async fn session(
                           role: Role| {
         json!({
             "connection": connection, "user": peer.user, "name": peer.name,
-            "color": peer.color, "editable": role >= Role::Editor, "state": state,
+            "color": peer.color, "editable": role >= Role::Editor,
+            "leader": room.leader_connection().is_some_and(|leader| leader == connection),
+            "state": state,
         })
     };
     let mut last_presence = None;
@@ -321,19 +480,35 @@ async fn session(
                     Ok(ClientFrame::Hello { .. }) => {
                         errors += 1;
                         send(protocol::error("unexpected_hello"));
+                        if errors >= MAX_PROTOCOL_ERRORS {
+                            break "protocol_errors";
+                        }
                     }
                     Ok(ClientFrame::Sync { state_vector }) => {
-                        if !syncs.take() {
+                        // One diff in flight per connection, and never encode another while
+                        // the outbox is more than half full (the client resyncs later).
+                        if sync_guard.is_some() || outbox.capacity() < OUTBOX / 2 {
+                            send(protocol::error("busy"));
+                            continue;
+                        }
+                        if !syncs.take() || !shared_take(peer.user, BucketKind::Syncs, 1.0) {
                             send(protocol::error("rate_limited"));
                             continue;
                         }
                         let _acl = permissions::ACL.read().await;
-                        if let Err(reason) = current_role(&app, node, peer.user, &peer.session).await {
+                        if let Err(reason) = cached_role(&app, node, peer.user, &peer.session, &mut role_cache, &mut changes).await {
                             break reason;
                         }
-                        match room.diff(&state_vector).await {
+                        sync_guard = Some(SyncGuard::claim(&sync_flag));
+                        let diff = room.diff(&state_vector).await;
+                        drop(sync_guard.take());
+                        match diff {
                             Ok(diff) => {
-                                send(protocol::diff(&diff));
+                                if shared_take(peer.user, BucketKind::Volume, diff.len() as f64) {
+                                    send(protocol::diff(&diff));
+                                } else {
+                                    send(protocol::error("rate_limited"));
+                                }
                             }
                             Err(error) => {
                                 errors += 1;
@@ -346,12 +521,29 @@ async fn session(
                     }
                     Ok(ClientFrame::Update { op, update } | ClientFrame::Seed { op, update }) => {
                         let seed = bytes.first() == Some(&0x06);
-                        if !updates.take() || !volume.take_n(update.len() as f64) {
+                        // Per-connection buckets first, then the account-wide ones shared by
+                        // every connection of this user; a shared rejection refunds the other.
+                        if !updates.take() {
+                            send(protocol::error("rate_limited"));
+                            continue;
+                        }
+                        if !shared_take(peer.user, BucketKind::Updates, 1.0) {
+                            send(protocol::error("rate_limited"));
+                            continue;
+                        }
+                        if !volume.take_n(update.len() as f64) {
+                            shared_refund(peer.user, BucketKind::Updates, 1.0);
+                            send(protocol::error("rate_limited"));
+                            continue;
+                        }
+                        if !shared_take(peer.user, BucketKind::Volume, update.len() as f64) {
+                            volume.refund(update.len() as f64);
+                            shared_refund(peer.user, BucketKind::Updates, 1.0);
                             send(protocol::error("rate_limited"));
                             continue;
                         }
                         let _acl = permissions::ACL.read().await;
-                        match current_role(&app, node, peer.user, &peer.session).await {
+                        match cached_role(&app, node, peer.user, &peer.session, &mut role_cache, &mut changes).await {
                             Ok(role) if role >= Role::Editor => {}
                             Ok(_) => { send(protocol::error("read_only")); continue; }
                             Err(reason) => break reason,
@@ -359,7 +551,23 @@ async fn session(
                         // The room broadcasts the update once its batch is stored.
                         match room.apply(peer.user, connection, op, &update, seed).await {
                             Ok((seq, _duplicate)) => {
+                                pending_orphans = 0;
+                                pending_orphan_bytes = 0;
                                 send(protocol::ack(op, seq));
+                            }
+                            Err(error) if error.1 == "missing_dependencies" => {
+                                // Retryable and non-persistent: the client resends in order
+                                // after reconnecting. Bounded per connection; overflowing
+                                // closes only this connection, never the room.
+                                send(protocol::error(error.1));
+                                pending_orphans += 1;
+                                pending_orphan_bytes += update.len();
+                                if pending_orphans > room::MAX_PENDING_PER_CONNECTION
+                                    || pending_orphan_bytes
+                                        > room::MAX_PENDING_PER_CONNECTION_BYTES
+                                {
+                                    break "pending_overflow";
+                                }
                             }
                             Err(error) if room.poisoned.load(std::sync::atomic::Ordering::Acquire) => {
                                 send(protocol::error(error.1));
@@ -378,15 +586,22 @@ async fn session(
                         }
                     }
                     Ok(ClientFrame::Awareness(state)) => {
-                        if !presence.take() {
+                        if !presence.take()
+                            || !shared_take(peer.user, BucketKind::Presence, 1.0)
+                        {
                             continue;
                         }
                         // Identity is stamped by the server; the client only says where it is.
                         let _acl = permissions::ACL.read().await;
-                        let role = match current_role(&app, node, peer.user, &peer.session).await {
+                        let role = match cached_role(&app, node, peer.user, &peer.session, &mut role_cache, &mut changes).await {
                             Ok(role) => role,
                             Err(reason) => break reason,
                         };
+                        if role >= Role::Editor {
+                            room.claim_leader(connection);
+                        } else {
+                            room.release_leader(connection);
+                        }
                         last_presence = Some(state);
                         let stamped = presence_state(last_presence.as_ref(), role);
                         let _ = room.channel.send(Broadcast { from: connection, frame: protocol::awareness(&stamped).into() });
@@ -405,9 +620,17 @@ async fn session(
                     break "room_reset";
                 }
                 let _acl = permissions::ACL.read().await;
-                match current_role(&app, node, peer.user, &peer.session).await {
+                // This tick (timer or ACL change) is the authoritative recheck: drop any
+                // cached outcome first, then let the cache refill from the database.
+                role_cache = None;
+                match cached_role(&app, node, peer.user, &peer.session, &mut role_cache, &mut changes).await {
                     Ok(role) if role != peer.role => {
                         peer.role = role;
+                        if role >= Role::Editor {
+                            room.claim_leader(connection);
+                        } else {
+                            room.release_leader(connection);
+                        }
                         send(vec![0x88, role as u8]);
                         if last_presence.is_some() {
                             let stamped = presence_state(last_presence.as_ref(), role);
@@ -423,6 +646,7 @@ async fn session(
         }
     };
     forwarder.abort();
+    room.release_leader(connection);
     room.release_color(peer.user);
     let left = json!({"connection": connection, "user": peer.user, "left": true});
     let _ = room.channel.send(Broadcast {

@@ -12,6 +12,7 @@
   };
   function navigate(url) {
     const destination = new URL(url, location.href);
+    if (destination.origin !== location.origin) return;
     if (destination.pathname === location.pathname && destination.search === location.search) {
       const oldURL = location.href;
       if (destination.href === oldURL) return;

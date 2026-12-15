@@ -99,6 +99,14 @@ pub async fn create(
     let mut tx = s.db.begin().await?;
     let (key, old) = files::replay(&mut tx, u.id, &h, &fp).await?;
     if let Some(v) = old {
+        if let Some(id) = c.node_id {
+            let current = files::access(&mut tx, id, u.id, 2, false).await?;
+            if current.space_id != c.space_id {
+                return Err(Error::bad("invalid_target"));
+            }
+        } else {
+            files::folder(&mut tx, c.space_id, c.parent_id, u.id, 2).await?;
+        }
         return Ok(Json(v));
     }
     files::lock(&mut tx, c.space_id).await?;
@@ -111,6 +119,7 @@ pub async fn create(
         Some(n.revision)
     } else {
         files::folder(&mut tx, c.space_id, c.parent_id, u.id, 2).await?;
+        files::ensure_tree_depth(&mut tx, c.parent_id, None).await?;
         files::name_available(&mut tx, c.space_id, c.parent_id, &name, None, None).await?;
         None
     };
@@ -299,8 +308,28 @@ pub async fn finish(s: &App, id: Uuid, user: Uuid) -> Result<Value> {
     let src = storage::temp(&s.root, &v.storage_directory, id);
     let dst = storage::prepare_object(&s.root, &v.storage_directory, id, &v.name).await?;
     if v.size == 0 && !tokio::fs::try_exists(&src).await? && !tokio::fs::try_exists(&dst).await? {
-        let f = tokio::fs::File::create(&src).await?;
-        f.sync_all().await?;
+        // Never follow a pre-planted path for an empty upload: check for a link first, then
+        // create exclusively (or truncate a verified regular file reached by a race).
+        match tokio::fs::symlink_metadata(&src).await {
+            Ok(info) if !info.is_file() || storage::unsafe_link(&info) => {
+                return Err(Error::unavailable());
+            }
+            Ok(_) => {
+                let f = storage::open_upload(&src).await?;
+                f.set_len(0).await?;
+                f.sync_all().await?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let f = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&src)
+                    .await?;
+                f.set_len(0).await?;
+                f.sync_all().await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         storage::sync_dir(src.parent().unwrap()).await?;
     }
     let published = tokio::fs::try_exists(&dst).await?;
@@ -323,6 +352,7 @@ pub async fn finish(s: &App, id: Uuid, user: Uuid) -> Result<Value> {
         }
         n
     } else {
+        files::ensure_tree_depth(&mut tx, v.parent_id, None).await?;
         files::name_available(&mut tx, v.space_id, v.parent_id, &v.name, None, Some(id)).await?;
         Uuid::new_v4()
     };

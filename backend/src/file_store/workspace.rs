@@ -290,6 +290,30 @@ pub async fn sync_node(s: &App, id: Uuid) -> Result<()> {
             sqlx::query("WITH RECURSIVE c AS(SELECT node_id FROM workspace_entries WHERE node_id=$1 UNION ALL SELECT e.node_id FROM workspace_entries e JOIN c ON e.parent_id=c.node_id) DELETE FROM workspace_entries WHERE node_id IN(SELECT node_id FROM c)")
                 .bind(entry.node_id).execute(&mut *tx).await?;
         }
+        // The node is gone: its staged move/content files and journal rows must not linger.
+        let stage = s.root.join(".temporal/movimientos").join(id.to_string());
+        if let Ok(info) = tokio::fs::symlink_metadata(&stage).await {
+            if info.is_dir() && !storage::unsafe_link(&info) {
+                tokio::fs::remove_dir_all(&stage).await?;
+            } else {
+                storage::remove(&stage).await?;
+            }
+            storage::sync_dir(stage.parent().unwrap()).await?;
+        }
+        storage::remove(
+            &s.root
+                .join(".temporal/movimientos")
+                .join(format!("{id}.contenido")),
+        )
+        .await?;
+        sqlx::query("DELETE FROM workspace_moves WHERE node_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM workspace_publications WHERE node_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     } else {
         if nodes[0].parent_id.is_some() {
             return Err(Error::conflict("workspace_tree_too_deep"));

@@ -530,12 +530,16 @@ async fn readers_cannot_write_retries_apply_once_and_state_survives_reconnection
             .await
             .unwrap();
     assert_eq!(rows, 1);
-    // Out-of-order delivery: an update whose dependency arrives later still converges.
+    // Out-of-order delivery: the dependent update is rejected as a retryable orphan
+    // (nothing is stored for it), then accepted once its base has landed.
     let base = writer.insert(5, " uno");
     let dependent = writer.insert(9, " dos");
-    writer.send_update(Uuid::new_v4(), &dependent).await;
-    writer.expect(0x83).await;
+    let dependent_op = Uuid::new_v4();
+    writer.send_update(dependent_op, &dependent).await;
+    assert_eq!(next_error(&mut writer.socket).await, "missing_dependencies");
     writer.send_update(Uuid::new_v4(), &base).await;
+    writer.expect(0x83).await;
+    writer.send_update(dependent_op, &dependent).await;
     writer.expect(0x83).await;
     drop(viewer);
     let expected = writer.text();
@@ -1106,4 +1110,117 @@ async fn the_first_seed_wins_and_sync_recovers_what_a_client_missed(pool: PgPool
     fresh.integrate(&diff[1..]);
     assert_eq!(fresh.text(), a.text());
     assert_eq!(fresh.text(), "Nuevo: Contenido del archivo");
+}
+
+#[sqlx::test]
+async fn orphan_update_is_rejected_without_persisting_or_poisoning(pool: PgPool) {
+    let server = Server::start(pool).await;
+    let owner = server.account("collab-orphan").await;
+    let node = server.file(&owner, "file").await;
+    let mut client = Client::join(&server, node, &owner).await;
+    let first = client.insert(0, "first");
+    let second = client.insert(5, "second");
+    let orphan_op = Uuid::new_v4();
+    client.send_update(orphan_op, &second).await;
+    assert_eq!(next_error(&mut client.socket).await, "missing_dependencies");
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM collaboration.updates WHERE node_id=$1 AND op_id=$2)",
+    )
+    .bind(node)
+    .bind(orphan_op)
+    .fetch_one(&server.app.db)
+    .await
+    .unwrap();
+    assert!(!stored, "an orphan update must never be persisted");
+    // In order, the same updates are accepted and the room was never poisoned.
+    client.send_update(Uuid::new_v4(), &first).await;
+    client.expect(0x83).await;
+    client.send_update(Uuid::new_v4(), &second).await;
+    client.expect(0x83).await;
+    let fresh = Client::join(&server, node, &owner).await;
+    assert_eq!(fresh.text(), "firstsecond");
+}
+
+#[sqlx::test]
+async fn orphan_seed_is_rejected_and_valid_seed_still_lands(pool: PgPool) {
+    let server = Server::start(pool).await;
+    let owner = server.account("collab-orphan-seed").await;
+    let node = server.file(&owner, "file").await;
+    let mut client = Client::join(&server, node, &owner).await;
+    let first = client.insert(0, "first");
+    let second = client.insert(5, "second");
+    let seed_frame = |op: Uuid, update: &[u8]| {
+        let mut frame = vec![0x06];
+        frame.extend_from_slice(op.as_bytes());
+        frame.extend_from_slice(update);
+        Message::Binary(frame.into())
+    };
+    let orphan_op = Uuid::new_v4();
+    client
+        .socket
+        .send(seed_frame(orphan_op, &second))
+        .await
+        .unwrap();
+    assert_eq!(next_error(&mut client.socket).await, "missing_dependencies");
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM collaboration.updates WHERE node_id=$1 AND op_id=$2)",
+    )
+    .bind(node)
+    .bind(orphan_op)
+    .fetch_one(&server.app.db)
+    .await
+    .unwrap();
+    assert!(!stored, "an orphan seed must never be persisted");
+    client
+        .socket
+        .send(seed_frame(Uuid::new_v4(), &first))
+        .await
+        .unwrap();
+    client.expect(0x83).await;
+    let fresh = Client::join(&server, node, &owner).await;
+    assert_eq!(fresh.text(), "first");
+}
+
+#[sqlx::test]
+async fn cross_client_orphan_poisons_room_and_next_join_is_fenced_after_writer_ends(pool: PgPool) {
+    let server = Server::start(pool).await;
+    let owner = server.account("collab-fencing").await;
+    let node = server.file(&owner, "file").await;
+    let mut client = Client::join(&server, node, &owner).await;
+    // Doc A contributes the first block; doc B builds on it, so B's update depends on a
+    // different client's block the server has never seen.
+    let doc_a = Doc::new();
+    let body_a = doc_a.get_or_insert_text("body");
+    body_a.insert(&mut doc_a.transact_mut(), 0, "A");
+    let a_update = doc_a
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    let doc_b = Doc::new();
+    doc_b
+        .transact_mut()
+        .apply_update(Update::decode_v1(&a_update).unwrap())
+        .unwrap();
+    let body_b = doc_b.get_or_insert_text("body");
+    let before_b = doc_b.transact().state_vector();
+    body_b.insert(&mut doc_b.transact_mut(), 1, "B");
+    let b_update = doc_b.transact().encode_diff_v1(&before_b);
+    let orphan_op = Uuid::new_v4();
+    client.send_update(orphan_op, &b_update).await;
+    assert_eq!(next_error(&mut client.socket).await, "room_reset");
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM collaboration.updates WHERE node_id=$1 AND op_id=$2)",
+    )
+    .bind(node)
+    .bind(orphan_op)
+    .fetch_one(&server.app.db)
+    .await
+    .unwrap();
+    assert!(!stored, "a poisoned orphan must never be persisted");
+    // Fencing: the next join opens a successor room only after the poisoned writer ended,
+    // and that room accepts the document normally.
+    let mut successor = Client::join(&server, node, &owner).await;
+    successor.send_update(Uuid::new_v4(), &a_update).await;
+    successor.expect(0x83).await;
+    let fresh = Client::join(&server, node, &owner).await;
+    assert_eq!(fresh.text(), "A");
 }

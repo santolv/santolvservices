@@ -10,7 +10,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::get,
 };
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,7 @@ fn routes() -> Router<App> {
         )
         .layer(DefaultBodyLimit::max(640 * 1024))
 }
-#[derive(FromRow, Serialize)]
+#[derive(FromRow, Deserialize, Serialize)]
 struct Note {
     id: Uuid,
     title: String,
@@ -74,6 +74,13 @@ struct EditNote {
     title: String,
     content: String,
     archived: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    revision: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize)]
+struct RevisionQuery {
+    revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,11 +129,20 @@ async fn list_notes(
 async fn create_note(
     State(app): State<App>,
     user: User,
+    headers: HeaderMap,
     input: std::result::Result<Json<NewNote>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Note>)> {
     let input = body(input)?;
     let title = validate_title(&input.title)?;
     validate_content(&input.content)?;
+    let key = idempotency_key(&headers)?;
+    let fingerprint = fingerprint("notes:create", &[title, &input.content]);
+    let mut tx = app.db.begin().await?;
+    if let Some(result) = idempotent_replay(&mut tx, user.id, &key, &fingerprint).await? {
+        let note: Note = serde_json::from_value(result).map_err(|_| Error::unavailable())?;
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(note)));
+    }
     let note = sqlx::query_as(
         "INSERT INTO notes.notes (id, owner_id, title, content) VALUES ($1, $2, $3, $4)
          RETURNING id, title, content, archived_at, created_at, updated_at",
@@ -134,9 +150,12 @@ async fn create_note(
     .bind(Uuid::new_v4())
     .bind(user.id)
     .bind(title)
-    .bind(input.content)
-    .fetch_one(&app.db)
+    .bind(&input.content)
+    .fetch_one(&mut *tx)
     .await?;
+    let result = serde_json::to_value(&note).map_err(|_| Error::unavailable())?;
+    remember_idempotent(&mut tx, user.id, &key, &fingerprint, &result).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(note)))
 }
 
@@ -166,21 +185,34 @@ async fn update_note(
     let input = body(input)?;
     let title = validate_title(&input.title)?;
     validate_content(&input.content)?;
+    let revision = required_revision(input.revision)?;
+    let id = id_from_path(&id)?;
     let note = sqlx::query_as(
-        "UPDATE notes.notes SET title=$3, content=$4, updated_at=statement_timestamp(),
+        "UPDATE notes.notes SET title=$3, content=$4,
+           updated_at=greatest(statement_timestamp(), updated_at + interval '1 microsecond'),
            archived_at=CASE WHEN $5 THEN coalesce(archived_at, statement_timestamp()) END
-         WHERE owner_id=$1 AND id=$2
+         WHERE owner_id=$1 AND id=$2 AND updated_at=$6
          RETURNING id, title, content, archived_at, created_at, updated_at",
     )
     .bind(user.id)
-    .bind(id_from_path(&id)?)
+    .bind(id)
     .bind(title)
     .bind(input.content)
     .bind(input.archived)
+    .bind(revision)
     .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(Error::denied)?;
-    Ok(Json(note))
+    .await?;
+    match note {
+        Some(note) => Ok(Json(note)),
+        None => Err(owned_or_conflict(
+            &app.db,
+            "SELECT EXISTS(SELECT 1 FROM notes.notes WHERE owner_id=$1 AND id=$2)",
+            user.id,
+            id,
+            "note_changed",
+        )
+        .await),
+    }
 }
 
 pub(super) async fn require_link(app: &App, user: &User, id: Uuid) -> Result<()> {
@@ -201,17 +233,33 @@ async fn delete_note(
     State(app): State<App>,
     user: User,
     Path(id): Path<String>,
+    query: std::result::Result<Query<RevisionQuery>, QueryRejection>,
 ) -> Result<StatusCode> {
+    let Query(query) = query.map_err(|_| Error::bad("invalid_revision"))?;
+    let revision = revision_query(query.revision.as_deref())?;
     let id = id_from_path(&id)?;
     let mut tx = app.db.begin().await?;
     super::tasks::unlink_note(&mut tx, user.id, id).await?;
-    let deleted = sqlx::query("DELETE FROM notes.notes WHERE owner_id=$1 AND id=$2")
+    let deleted =
+        sqlx::query("DELETE FROM notes.notes WHERE owner_id=$1 AND id=$2 AND updated_at=$3")
+            .bind(user.id)
+            .bind(id)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+    if deleted.rows_affected() == 0 {
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM notes.notes WHERE owner_id=$1 AND id=$2)",
+        )
         .bind(user.id)
         .bind(id)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-    if deleted.rows_affected() == 0 {
-        return Err(Error::denied());
+        return Err(if owned {
+            Error::conflict("note_changed")
+        } else {
+            Error::denied()
+        });
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

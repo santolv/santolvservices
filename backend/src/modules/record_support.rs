@@ -1,6 +1,12 @@
 use crate::error::{Error, Result};
-use axum::{Json, extract::rejection::JsonRejection, http::StatusCode};
+use axum::{
+    Json,
+    extract::rejection::JsonRejection,
+    http::{HeaderMap, StatusCode},
+};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 #[derive(Deserialize)]
@@ -115,6 +121,96 @@ pub(super) fn id_from_path(value: &str) -> Result<Uuid> {
     Uuid::parse_str(value).map_err(|_| Error::bad("invalid_id"))
 }
 
+pub(super) fn required_revision(revision: Option<OffsetDateTime>) -> Result<OffsetDateTime> {
+    revision.ok_or_else(|| Error::bad("missing_revision"))
+}
+
+pub(super) fn revision_query(value: Option<&str>) -> Result<OffsetDateTime> {
+    let value = value.ok_or_else(|| Error::bad("missing_revision"))?;
+    parse_date(value).ok_or_else(|| Error::bad("invalid_revision"))
+}
+
+pub(super) async fn owned_or_conflict(
+    db: &PgPool,
+    sql: &'static str,
+    owner: Uuid,
+    id: Uuid,
+    conflict_code: &'static str,
+) -> Error {
+    match sqlx::query_scalar::<_, bool>(sql)
+        .bind(owner)
+        .bind(id)
+        .fetch_one(db)
+        .await
+    {
+        Ok(true) => Error::conflict(conflict_code),
+        Ok(false) => Error::denied(),
+        Err(error) => error.into(),
+    }
+}
+
+pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<String> {
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| Error::bad("idempotency_key_required"))?;
+    if key.is_empty() || key.chars().count() > 128 || key.chars().any(char::is_control) {
+        return Err(Error::bad("invalid_idempotency_key"));
+    }
+    Ok(key.to_owned())
+}
+
+pub(super) fn fingerprint(scope: &str, parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(scope.as_bytes());
+    for part in parts {
+        hash.update(b"\0");
+        hash.update(part.as_bytes());
+    }
+    hex::encode(hash.finalize())
+}
+
+pub(super) async fn idempotent_replay(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    key: &str,
+    fingerprint: &str,
+) -> Result<Option<serde_json::Value>> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("idem-records:{user_id}:{key}"))
+        .execute(&mut **tx)
+        .await?;
+    let row = sqlx::query("SELECT fingerprint,result FROM idempotency WHERE user_id=$1 AND key=$2")
+        .bind(user_id)
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?;
+    match row {
+        Some(row) if row.get::<String, _>("fingerprint") == fingerprint => {
+            Ok(Some(row.get("result")))
+        }
+        Some(_) => Err(Error::conflict("idempotency_key_reused")),
+        None => Ok(None),
+    }
+}
+
+pub(super) async fn remember_idempotent(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    key: &str,
+    fingerprint: &str,
+    result: &serde_json::Value,
+) -> Result<()> {
+    sqlx::query("INSERT INTO idempotency(user_id,key,fingerprint,result) VALUES($1,$2,$3,$4)")
+        .bind(user_id)
+        .bind(key)
+        .bind(fingerprint)
+        .bind(result)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub(super) fn body<T>(value: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
     value
         .map(|Json(value)| value)
@@ -127,4 +223,57 @@ pub(super) fn body<T>(value: std::result::Result<Json<T>, JsonRejection>) -> Res
             }
             _ => Error::bad("invalid_json"),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn revision_is_mandatory_and_must_parse() {
+        assert_eq!(required_revision(None).unwrap_err().1, "missing_revision");
+        assert_eq!(revision_query(None).unwrap_err().1, "missing_revision");
+        assert_eq!(
+            revision_query(Some("ayer")).unwrap_err().1,
+            "invalid_revision"
+        );
+        assert!(revision_query(Some("2026-01-02T03:04:05Z")).is_ok());
+    }
+
+    #[test]
+    fn idempotency_key_is_mandatory_and_bounded() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            idempotency_key(&headers).unwrap_err().1,
+            "idempotency_key_required"
+        );
+        headers.insert("idempotency-key", HeaderValue::from_static(""));
+        assert_eq!(
+            idempotency_key(&headers).unwrap_err().1,
+            "invalid_idempotency_key"
+        );
+        headers.insert(
+            "idempotency-key",
+            HeaderValue::from_str(&"k".repeat(129)).unwrap(),
+        );
+        assert_eq!(
+            idempotency_key(&headers).unwrap_err().1,
+            "invalid_idempotency_key"
+        );
+        headers.insert("idempotency-key", HeaderValue::from_static("abc-123"));
+        assert_eq!(idempotency_key(&headers).unwrap(), "abc-123");
+    }
+
+    #[test]
+    fn fingerprint_depends_on_scope_and_payload() {
+        let a = fingerprint("notes:create", &["Idea", "texto"]);
+        assert_eq!(a, fingerprint("notes:create", &["Idea", "texto"]));
+        assert_ne!(a, fingerprint("notes:create", &["Idea", "otro"]));
+        assert_ne!(a, fingerprint("tasks:create", &["Idea", "texto"]));
+        assert_ne!(
+            fingerprint("notes:create", &["ab", "c"]),
+            fingerprint("notes:create", &["a", "bc"])
+        );
+    }
 }
